@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -301,20 +300,16 @@ func TestLive_Phase9_FlagNotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
-// TestLive_Phase9_WeightTable tests the vote weight table endpoint.
+// TestLive_Phase9_WeightTable verifies the old /vote/weights endpoint returns 404.
+// Vote weight config has been moved to GET /admin/metadata under the "vote_weights" key.
 func TestLive_Phase9_WeightTable(t *testing.T) {
 	env := liveAuthServer(t)
 	defer env.Cleanup()
 
 	resp := authReq(t, env, "GET", env.BaseURL+"/v1/vote/weights", "")
 	defer func() { _ = resp.Body.Close() }()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var body map[string]any
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Contains(t, body, "role_weights")
-	assert.Contains(t, body, "tier_bonuses")
-	assert.Contains(t, body, "default_weight")
+	// Endpoint removed — config is now in GET /admin/metadata["vote_weights"].
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 // TestLive_Phase9_AuthRequired tests that Phase 9 endpoints require auth.
@@ -337,7 +332,7 @@ func TestLive_Phase9_AuthRequired(t *testing.T) {
 		{"merge", "POST", base + "/merge"},
 		{"flag create", "POST", env.BaseURL + "/v1/orgs/" + orgID + "/flags"},
 		{"flag list", "GET", env.BaseURL + "/v1/orgs/" + orgID + "/flags"},
-		{"weight table", "GET", env.BaseURL + "/v1/vote/weights"},
+		// NOTE: /vote/weights removed; vote weight config is now in /admin/metadata.
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

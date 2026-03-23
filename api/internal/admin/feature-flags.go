@@ -90,15 +90,26 @@ func (s *Service) ToggleFeatureFlag(ctx context.Context, key string, enabled boo
 	return nil
 }
 
-// IsFeatureEnabled checks if a feature flag is enabled (globally or for a specific org).
+// IsFeatureEnabled checks if a feature flag is enabled.
+// Reads from the system settings "feature_flags" JSON blob; falls back to the
+// feature_flags table for backwards compatibility during the migration period.
 func (s *Service) IsFeatureEnabled(ctx context.Context, key string) (bool, error) {
+	var setting models.SystemSetting
+	err := s.db.WithContext(ctx).Where("key = ?", "feature_flags").First(&setting).Error
+	if err == nil {
+		var flags map[string]bool
+		if jsonErr := json.Unmarshal([]byte(setting.Value), &flags); jsonErr == nil {
+			return flags[key], nil
+		}
+	}
+	// Legacy fallback: check the feature_flags table.
 	var flag models.FeatureFlag
-	err := s.db.WithContext(ctx).Where("key = ?", key).First(&flag).Error
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+	legacyErr := s.db.WithContext(ctx).Where("key = ?", key).First(&flag).Error
+	if legacyErr != nil {
+		if legacyErr == gorm.ErrRecordNotFound {
 			return false, nil
 		}
-		return false, fmt.Errorf("checking feature flag %s: %w", key, err)
+		return false, fmt.Errorf("checking feature flag %s: %w", key, legacyErr)
 	}
 	return flag.Enabled, nil
 }

@@ -26,6 +26,9 @@ func knownSettingKeys() map[string]string {
 		"file_upload_limits":      "max_size (bytes), allowed_types (array of MIME types)",
 		"webhook_retry_policy":    "max_attempts (int), backoff_multiplier (float)",
 		"llm_rate_limits":         "provider rate limits configuration",
+		// Consolidated keys (migrated from dedicated tables/endpoints).
+		"feature_flags": "platform feature toggle state (key → bool JSON object)",
+		"vote_weights":  "vote weight configuration (role_weights, tier_bonuses, default_weight)",
 	}
 }
 
@@ -39,6 +42,10 @@ func initialSettingDefaults() map[string]string {
 		"file_upload_limits":      `{"max_size":10485760,"allowed_types":["image/png","image/jpeg","application/pdf"]}`,
 		"webhook_retry_policy":    `{"max_attempts":5,"backoff_multiplier":2.0}`,
 		"llm_rate_limits":         `{"requests_per_minute":60,"tokens_per_minute":100000}`,
+		// Feature flags consolidated from the feature_flags table.
+		"feature_flags": `{"community_voting":true,"voice_module":false,"maintenance_mode":false}`,
+		// Vote weight config consolidated from the dedicated /vote/weights endpoint.
+		"vote_weights": `{"role_weights":{"viewer":1,"commenter":1,"contributor":2,"moderator":3,"admin":4,"owner":5},"tier_bonuses":{"free":0,"pro":1,"enterprise":2},"default_weight":1}`,
 	}
 }
 

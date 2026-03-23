@@ -199,8 +199,10 @@ func NewRouter(cfg Config) http.Handler {
 				ar.Patch("/rbac-policy", h.adminHandler.PatchRBACPolicy)
 				ar.Post("/rbac-policy/preview", h.adminHandler.PreviewRBACPolicy)
 
-				ar.Get("/feature-flags", h.adminHandler.ListFeatureFlags)
-				ar.Patch("/feature-flags/{key}", h.adminHandler.PatchFeatureFlag)
+					// NOTE: /admin/feature-flags removed — feature flags are in PATCH /admin/metadata
+					// under the "feature_flags" key: {"feature_flags":{"maintenance_mode":true}}.
+					ar.Get("/feature-flags", h.adminHandler.ListFeatureFlags)
+					ar.Patch("/feature-flags/{key}", h.adminHandler.PatchFeatureFlag)
 
 				ar.Get("/stats", h.adminHandler.GetStats)
 
@@ -259,9 +261,8 @@ func NewRouter(cfg Config) http.Handler {
 				bl.Post("/invoices", h.billingHandler.CreateInvoice)
 			})
 
-			// Vote weight table.
-			authed.Get("/vote/weights", h.voteHandler.GetWeightTable)
-
+			// NOTE: GET /vote/weights removed — vote weight config is in GET /admin/metadata
+			// under the "vote_weights" key.
 			// Moderation flag routes.
 			authed.Route("/orgs/{org}/flags", func(fl chi.Router) {
 				fl.Post("/", h.modHandler.CreateFlag)
@@ -349,13 +350,13 @@ func NewRouter(cfg Config) http.Handler {
 			})
 
 			// Channel gateway routes.
+			// NOTE: GET /{type} and PUT /{type} removed — channel config lives in org metadata
+			// under the "channels" key. Use GET/PATCH /orgs/{org}/metadata instead.
 			authed.Route("/orgs/{org}/channels", func(ch chi.Router) {
 				ch.Get("/health", h.channelHandler.GetHealth)
 				ch.Get("/dlq", h.channelHandler.ListDLQ)
 				ch.Post("/dlq/{id}/retry", h.channelHandler.RetryDLQ)
 				ch.Post("/dlq/{id}/dismiss", h.channelHandler.DismissDLQ)
-				ch.Get("/{type}", h.channelHandler.GetConfig)
-				ch.Put("/{type}", h.channelHandler.PutConfig)
 
 				// Email inbox management (admin-only; auth checked per handler).
 				ch.Get("/email/inboxes", h.emailInboxHandler.ListInboxes)
