@@ -49,6 +49,7 @@ func allModels() []any {
 		&models.Lead{},
 		&models.TicketCounter{},
 		&models.RBACPolicyOverride{},
+		&models.EntityState{},
 	}
 }
 

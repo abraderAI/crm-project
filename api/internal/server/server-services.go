@@ -9,6 +9,7 @@ import (
 
 	"github.com/abraderAI/crm-project/api/internal/admin"
 	"github.com/abraderAI/crm-project/api/internal/audit"
+	"github.com/abraderAI/crm-project/api/internal/entitystate"
 	"github.com/abraderAI/crm-project/api/internal/auth"
 	"github.com/abraderAI/crm-project/api/internal/billing"
 	"github.com/abraderAI/crm-project/api/internal/board"
@@ -62,6 +63,7 @@ func (a *globalSpaceStoreAdapter) SetMetadata(ctx context.Context, slug, merged 
 // serverHandlers holds all initialized request handlers and selected services
 // needed by the router's middleware and route closures.
 type serverHandlers struct {
+	entityStateHandler *entitystate.Handler
 	jwtValidator        *auth.JWTValidator
 	apiKeyService       *auth.APIKeyService
 	apiKeyHandler       *auth.APIKeyHandler
@@ -295,6 +297,10 @@ func newHandlers(cfg Config) serverHandlers {
 	conversionService := conversion.NewService(cfg.DB)
 	conversionHandler := conversion.NewHandler(conversionService, auditService)
 
+	// Entity state handler (generic pin/lock/hide for all SOSBTM levels).
+	entityStateSvc := entitystate.NewService(cfg.DB)
+	entityStateHandler := entitystate.NewHandler(entityStateSvc)
+
 	// Global space handler (forum, support, leads — slug-based access).
 	globalSpaceRepo := globalspace.NewRepository(cfg.DB)
 	globalSpaceService := globalspace.NewService(globalSpaceRepo, cfg.EventBus, uploadService)
@@ -367,7 +373,8 @@ func newHandlers(cfg Config) serverHandlers {
 		voiceLKWebhook:     voiceLKWebhook,
 		voiceLKBridge:      voiceLKBridge,
 		voiceLKPhone:       voiceLKPhone,
-		globalSpaceHandler:     globalSpaceHandler,
+		entityStateHandler:      entityStateHandler,
+		globalSpaceHandler:      globalSpaceHandler,
 		globalSpaceMetaHandler: globalSpaceMetaHandler,
 		supportHandler:         supportHandler,
 	}

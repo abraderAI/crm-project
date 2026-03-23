@@ -141,6 +141,10 @@ func NewRouter(cfg Config) http.Handler {
 			authed.Patch("/orgs/{org}/metadata", h.orgMetaHandler.Patch)
 			// Org vote.
 			authed.Post("/orgs/{org}/vote", h.voteHandler.ToggleForEntityType("org", "org"))
+			// Org entity states.
+			authed.Get("/orgs/{org}/states", h.entityStateHandler.GetStatesFunc("org", "org"))
+			authed.Post("/orgs/{org}/lock", h.entityStateHandler.SetStateFunc("org", "org", "locked", true))
+			authed.Post("/orgs/{org}/unlock", h.entityStateHandler.SetStateFunc("org", "org", "locked", false))
 
 			// API key management routes.
 			authed.Route("/orgs/{org}/api-keys", func(ak chi.Router) {
@@ -285,6 +289,10 @@ func NewRouter(cfg Config) http.Handler {
 				sp.Patch("/{space}/metadata", h.spaceMetaHandler.Patch)
 				// Space vote.
 				sp.Post("/{space}/vote", h.voteHandler.ToggleForEntityType("space", "space"))
+				// Space entity states.
+				sp.Get("/{space}/states", h.entityStateHandler.GetStatesFunc("space", "space"))
+				sp.Post("/{space}/lock", h.entityStateHandler.SetStateFunc("space", "space", "locked", true))
+				sp.Post("/{space}/unlock", h.entityStateHandler.SetStateFunc("space", "space", "locked", false))
 
 				// Space membership routes.
 				sp.Route("/{space}/members", func(m chi.Router) {
@@ -352,6 +360,10 @@ func NewRouter(cfg Config) http.Handler {
 								sg.Patch("/{message}/metadata", h.msgMetaHandler.Patch)
 								// Message vote.
 								sg.Post("/{message}/vote", h.voteHandler.ToggleForEntityType("message", "message"))
+								// Message entity states.
+								sg.Get("/{message}/states", h.entityStateHandler.GetStatesFunc("message", "message"))
+								sg.Post("/{message}/hide", h.entityStateHandler.SetStateFunc("message", "message", "hidden", true))
+								sg.Post("/{message}/unhide", h.entityStateHandler.SetStateFunc("message", "message", "hidden", false))
 							})
 						})
 				})
