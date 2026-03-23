@@ -44,11 +44,11 @@ func seedThread(t *testing.T, db *gorm.DB) *models.Thread {
 	return thread
 }
 
-func TestRepository_FindByUserAndThread_NotFound(t *testing.T) {
+func TestRepository_FindByUserAndEntity_NotFound(t *testing.T) {
 	db := testDB(t)
 	repo := NewRepository(db)
 	thread := seedThread(t, db)
-	vote, err := repo.FindByUserAndThread(context.Background(), "no-user", thread.ID)
+	vote, err := repo.FindByUserAndEntity(context.Background(), "no-user", "thread", thread.ID)
 	assert.NoError(t, err)
 	assert.Nil(t, vote)
 }
@@ -58,11 +58,11 @@ func TestRepository_CreateAndFind(t *testing.T) {
 	repo := NewRepository(db)
 	thread := seedThread(t, db)
 
-	v := &models.Vote{ThreadID: thread.ID, UserID: "user1", Weight: 2}
+	v := &models.Vote{EntityType: "thread", EntityID: thread.ID, UserID: "user1", Weight: 2}
 	require.NoError(t, repo.Create(context.Background(), v))
 	assert.NotEmpty(t, v.ID)
 
-	found, err := repo.FindByUserAndThread(context.Background(), "user1", thread.ID)
+	found, err := repo.FindByUserAndEntity(context.Background(), "user1", "thread", thread.ID)
 	require.NoError(t, err)
 	require.NotNil(t, found)
 	assert.Equal(t, "user1", found.UserID)
@@ -74,11 +74,11 @@ func TestRepository_Delete(t *testing.T) {
 	repo := NewRepository(db)
 	thread := seedThread(t, db)
 
-	v := &models.Vote{ThreadID: thread.ID, UserID: "user1", Weight: 1}
+	v := &models.Vote{EntityType: "thread", EntityID: thread.ID, UserID: "user1", Weight: 1}
 	require.NoError(t, repo.Create(context.Background(), v))
 	require.NoError(t, repo.Delete(context.Background(), v.ID))
 
-	found, err := repo.FindByUserAndThread(context.Background(), "user1", thread.ID)
+	found, err := repo.FindByUserAndEntity(context.Background(), "user1", "thread", thread.ID)
 	assert.NoError(t, err)
 	assert.Nil(t, found)
 }
@@ -89,8 +89,8 @@ func TestRepository_RecalculateThreadScore(t *testing.T) {
 	thread := seedThread(t, db)
 	ctx := context.Background()
 
-	v1 := &models.Vote{ThreadID: thread.ID, UserID: "user1", Weight: 3}
-	v2 := &models.Vote{ThreadID: thread.ID, UserID: "user2", Weight: 5}
+	v1 := &models.Vote{EntityType: "thread", EntityID: thread.ID, UserID: "user1", Weight: 3}
+	v2 := &models.Vote{EntityType: "thread", EntityID: thread.ID, UserID: "user2", Weight: 5}
 	require.NoError(t, repo.Create(ctx, v1))
 	require.NoError(t, repo.Create(ctx, v2))
 
@@ -175,7 +175,7 @@ func TestService_Toggle_On(t *testing.T) {
 	thread := seedThread(t, db)
 	ctx := context.Background()
 
-	result, err := svc.Toggle(ctx, thread.ID, "user1", models.RoleViewer, "free")
+	result, err := svc.Toggle(ctx, "thread", thread.ID, "user1", models.RoleViewer, "free")
 	require.NoError(t, err)
 	assert.True(t, result.Voted)
 	assert.Equal(t, 1, result.VoteScore)
@@ -190,11 +190,11 @@ func TestService_Toggle_Off(t *testing.T) {
 	ctx := context.Background()
 
 	// Vote on.
-	_, err := svc.Toggle(ctx, thread.ID, "user1", models.RoleViewer, "free")
+	_, err := svc.Toggle(ctx, "thread", thread.ID, "user1", models.RoleViewer, "free")
 	require.NoError(t, err)
 
 	// Vote off.
-	result, err := svc.Toggle(ctx, thread.ID, "user1", models.RoleViewer, "free")
+	result, err := svc.Toggle(ctx, "thread", thread.ID, "user1", models.RoleViewer, "free")
 	require.NoError(t, err)
 	assert.False(t, result.Voted)
 	assert.Equal(t, 0, result.VoteScore)
@@ -207,12 +207,12 @@ func TestService_Toggle_MultipleUsers(t *testing.T) {
 	thread := seedThread(t, db)
 	ctx := context.Background()
 
-	r1, err := svc.Toggle(ctx, thread.ID, "user1", models.RoleContributor, "pro")
+	r1, err := svc.Toggle(ctx, "thread", thread.ID, "user1", models.RoleContributor, "pro")
 	require.NoError(t, err)
 	assert.True(t, r1.Voted)
 	assert.Equal(t, 3, r1.VoteScore) // contributor(2) + pro(1) = 3
 
-	r2, err := svc.Toggle(ctx, thread.ID, "user2", models.RoleAdmin, "enterprise")
+	r2, err := svc.Toggle(ctx, "thread", thread.ID, "user2", models.RoleAdmin, "enterprise")
 	require.NoError(t, err)
 	assert.True(t, r2.Voted)
 	assert.Equal(t, 9, r2.VoteScore) // 3 + admin(4) + enterprise(2) = 9
@@ -224,7 +224,7 @@ func TestService_Toggle_ThreadNotFound(t *testing.T) {
 	svc := NewService(repo, nil)
 	ctx := context.Background()
 
-	_, err := svc.Toggle(ctx, "nonexistent", "user1", models.RoleViewer, "free")
+	_, err := svc.Toggle(ctx, "thread", "nonexistent", "user1", models.RoleViewer, "free")
 	assert.Error(t, err)
 	assert.Equal(t, "thread not found", err.Error())
 }
@@ -237,11 +237,11 @@ func TestService_Toggle_ReVote(t *testing.T) {
 	ctx := context.Background()
 
 	// Toggle on, off, on again.
-	_, err := svc.Toggle(ctx, thread.ID, "user1", models.RoleViewer, "free")
+	_, err := svc.Toggle(ctx, "thread", thread.ID, "user1", models.RoleViewer, "free")
 	require.NoError(t, err)
-	_, err = svc.Toggle(ctx, thread.ID, "user1", models.RoleViewer, "free")
+	_, err = svc.Toggle(ctx, "thread", thread.ID, "user1", models.RoleViewer, "free")
 	require.NoError(t, err)
-	r, err := svc.Toggle(ctx, thread.ID, "user1", models.RoleViewer, "free")
+	r, err := svc.Toggle(ctx, "thread", thread.ID, "user1", models.RoleViewer, "free")
 	require.NoError(t, err)
 	assert.True(t, r.Voted)
 	assert.Equal(t, 1, r.VoteScore)
@@ -268,7 +268,7 @@ func TestService_CustomWeightConfig(t *testing.T) {
 	thread := seedThread(t, db)
 	ctx := context.Background()
 
-	r, err := svc.Toggle(ctx, thread.ID, "user1", models.RoleViewer, "gold")
+	r, err := svc.Toggle(ctx, "thread", thread.ID, "user1", models.RoleViewer, "gold")
 	require.NoError(t, err)
 	assert.True(t, r.Voted)
 	assert.Equal(t, 110, r.VoteScore) // viewer(10) + gold(100) = 110

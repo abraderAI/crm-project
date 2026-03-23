@@ -134,7 +134,7 @@ func FuzzVoteToggle(f *testing.F) {
 		thread := seedThread(t, db)
 
 		// The toggle should not panic.
-		result, err := svc.Toggle(context.Background(), thread.ID, userID, models.RoleViewer, "free")
+		result, err := svc.Toggle(context.Background(), "thread", thread.ID, userID, models.RoleViewer, "free")
 		if err != nil {
 			return // Some inputs may fail validation; that's fine.
 		}

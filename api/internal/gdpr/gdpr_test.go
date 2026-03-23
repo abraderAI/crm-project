@@ -75,7 +75,7 @@ func seedUserData(t *testing.T, db *gorm.DB, userID string) *models.Org {
 	boardMember := &models.BoardMembership{BoardID: board.ID, UserID: userID, Role: models.RoleContributor}
 	require.NoError(t, db.Create(boardMember).Error)
 
-	vote := &models.Vote{ThreadID: thread.ID, UserID: userID, Weight: 1}
+	vote := &models.Vote{EntityType: "thread", EntityID: thread.ID, UserID: userID, Weight: 1}
 	require.NoError(t, db.Create(vote).Error)
 
 	notif := &models.Notification{

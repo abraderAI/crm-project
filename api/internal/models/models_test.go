@@ -471,7 +471,7 @@ func TestVote_CRUD(t *testing.T) {
 	thread := &models.Thread{BoardID: board.ID, Title: "T", Slug: "vote-thread", AuthorID: "u1", Metadata: "{}"}
 	require.NoError(t, db.Create(thread).Error)
 
-	vote := &models.Vote{ThreadID: thread.ID, UserID: "user-1", Weight: 2}
+	vote := &models.Vote{EntityType: "thread", EntityID: thread.ID, UserID: "user-1", Weight: 2}
 	require.NoError(t, db.Create(vote).Error)
 	assert.NotEmpty(t, vote.ID)
 }
@@ -487,9 +487,9 @@ func TestVote_UniqueConstraint(t *testing.T) {
 	thread := &models.Thread{BoardID: board.ID, Title: "T", Slug: "vote-uniq-thread", AuthorID: "u1", Metadata: "{}"}
 	require.NoError(t, db.Create(thread).Error)
 
-	require.NoError(t, db.Create(&models.Vote{ThreadID: thread.ID, UserID: "user-1", Weight: 1}).Error)
-	err := db.Create(&models.Vote{ThreadID: thread.ID, UserID: "user-1", Weight: 1}).Error
-	assert.Error(t, err, "duplicate (thread, user) vote should fail")
+	require.NoError(t, db.Create(&models.Vote{EntityType: "thread", EntityID: thread.ID, UserID: "user-1", Weight: 1}).Error)
+	err := db.Create(&models.Vote{EntityType: "thread", EntityID: thread.ID, UserID: "user-1", Weight: 1}).Error
+	assert.Error(t, err, "duplicate (entity_type, entity_id, user) vote should fail")
 }
 
 // --- Upload ---

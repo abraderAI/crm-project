@@ -139,6 +139,8 @@ func NewRouter(cfg Config) http.Handler {
 			// Org metadata sub-resource.
 			authed.Get("/orgs/{org}/metadata", h.orgMetaHandler.Get)
 			authed.Patch("/orgs/{org}/metadata", h.orgMetaHandler.Patch)
+			// Org vote.
+			authed.Post("/orgs/{org}/vote", h.voteHandler.ToggleForEntityType("org", "org"))
 
 			// API key management routes.
 			authed.Route("/orgs/{org}/api-keys", func(ak chi.Router) {
@@ -281,6 +283,8 @@ func NewRouter(cfg Config) http.Handler {
 				// Space metadata sub-resource (UUID required for {space}).
 				sp.Get("/{space}/metadata", h.spaceMetaHandler.Get)
 				sp.Patch("/{space}/metadata", h.spaceMetaHandler.Patch)
+				// Space vote.
+				sp.Post("/{space}/vote", h.voteHandler.ToggleForEntityType("space", "space"))
 
 				// Space membership routes.
 				sp.Route("/{space}/members", func(m chi.Router) {
@@ -296,11 +300,13 @@ func NewRouter(cfg Config) http.Handler {
 						bd.Get("/{board}", h.boardHandler.Get)
 						bd.Patch("/{board}", h.boardHandler.Update)
 						bd.Delete("/{board}", h.boardHandler.Delete)
-						bd.Post("/{board}/lock", h.boardHandler.Lock)
-						bd.Post("/{board}/unlock", h.boardHandler.Unlock)
-						// Board metadata sub-resource (UUID required for {board}).
-						bd.Get("/{board}/metadata", h.boardMetaHandler.Get)
-						bd.Patch("/{board}/metadata", h.boardMetaHandler.Patch)
+					bd.Post("/{board}/lock", h.boardHandler.Lock)
+					bd.Post("/{board}/unlock", h.boardHandler.Unlock)
+					// Board metadata sub-resource (UUID required for {board}).
+					bd.Get("/{board}/metadata", h.boardMetaHandler.Get)
+					bd.Patch("/{board}/metadata", h.boardMetaHandler.Patch)
+					// Board vote.
+					bd.Post("/{board}/vote", h.voteHandler.ToggleForEntityType("board", "board"))
 
 					// Board membership routes.
 					bd.Route("/{board}/members", func(m chi.Router) {
@@ -344,6 +350,8 @@ func NewRouter(cfg Config) http.Handler {
 								// Message metadata sub-resource (UUID required for {message}).
 								sg.Get("/{message}/metadata", h.msgMetaHandler.Get)
 								sg.Patch("/{message}/metadata", h.msgMetaHandler.Patch)
+								// Message vote.
+								sg.Post("/{message}/vote", h.voteHandler.ToggleForEntityType("message", "message"))
 							})
 						})
 				})

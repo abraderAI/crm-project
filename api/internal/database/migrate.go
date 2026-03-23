@@ -55,6 +55,11 @@ func allModels() []any {
 // Migrate runs AutoMigrate for all models, creates generated columns,
 // FTS5 virtual tables with sync triggers, and additional indexes.
 func Migrate(db *gorm.DB) error {
+	// Migrate votes table schema before AutoMigrate to avoid NOT NULL constraint violations.
+	if err := migrateVotesSchema(db); err != nil {
+		return fmt.Errorf("votes schema migration: %w", err)
+	}
+
 	if err := db.AutoMigrate(allModels()...); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
@@ -71,6 +76,50 @@ func Migrate(db *gorm.DB) error {
 		return fmt.Errorf("indexes: %w", err)
 	}
 
+	return nil
+}
+
+// migrateVotesSchema handles the schema change from the legacy thread_id column
+// to the generalised entity_type + entity_id columns.
+// On fresh databases, AutoMigrate creates the correct schema from the model.
+// On existing databases with the old thread_id column, this function recreates
+// the votes table, backfilling entity_type='thread' from the existing thread_id.
+func migrateVotesSchema(db *gorm.DB) error {
+	// Check whether the old thread_id column still exists.
+	var count int64
+	row := db.Raw("SELECT COUNT(*) FROM pragma_table_xinfo('votes') WHERE name = 'thread_id'").Row()
+	if err := row.Scan(&count); err != nil {
+		// Table doesn't exist yet — AutoMigrate will create it.
+		return nil
+	}
+	if count == 0 {
+		return nil // Already using new schema.
+	}
+
+	// Recreate votes table with entity-agnostic schema.
+	sqls := []string{
+		`CREATE TABLE votes_new (
+			id TEXT PRIMARY KEY,
+			created_at DATETIME,
+			updated_at DATETIME,
+			deleted_at DATETIME,
+			entity_type TEXT NOT NULL,
+			entity_id TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			weight INTEGER DEFAULT 1,
+			UNIQUE(entity_type, entity_id, user_id)
+		)`,
+		`INSERT INTO votes_new (id, created_at, updated_at, deleted_at, entity_type, entity_id, user_id, weight)
+		 SELECT id, created_at, updated_at, deleted_at, 'thread', thread_id, user_id, weight
+		 FROM votes WHERE thread_id IS NOT NULL`,
+		`DROP TABLE votes`,
+		`ALTER TABLE votes_new RENAME TO votes`,
+	}
+	for _, sql := range sqls {
+		if err := db.Exec(sql).Error; err != nil {
+			return fmt.Errorf("executing votes migration SQL: %w", err)
+		}
+	}
 	return nil
 }
 

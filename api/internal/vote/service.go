@@ -71,21 +71,24 @@ func NewService(repo *Repository, weightConfig *WeightConfig) *Service {
 	return &Service{repo: repo, weightConfig: weightConfig}
 }
 
-// Toggle creates or removes a vote for the user on the thread.
+// Toggle creates or removes a vote for the user on the specified SOSBTM entity.
+// entityType is one of: "org", "space", "board", "thread", "message".
 // If the user has already voted, the vote is removed (toggle off).
 // If the user has not voted, a new vote is created (toggle on).
-// Returns the result including updated VoteScore.
-func (s *Service) Toggle(ctx context.Context, threadID, userID string, role models.Role, billingTier string) (*VoteResult, error) {
-	// Verify thread exists.
-	thread, err := s.repo.FindThread(ctx, threadID)
-	if err != nil {
-		return nil, err
-	}
-	if thread == nil {
-		return nil, fmt.Errorf("thread not found")
+// For thread entities, VoteScore is updated and returned; for others it remains 0.
+func (s *Service) Toggle(ctx context.Context, entityType, entityID, userID string, role models.Role, billingTier string) (*VoteResult, error) {
+	// For thread entities, verify the thread exists.
+	if entityType == "thread" {
+		thread, err := s.repo.FindThread(ctx, entityID)
+		if err != nil {
+			return nil, err
+		}
+		if thread == nil {
+			return nil, fmt.Errorf("thread not found")
+		}
 	}
 
-	existing, err := s.repo.FindByUserAndThread(ctx, userID, threadID)
+	existing, err := s.repo.FindByUserAndEntity(ctx, userID, entityType, entityID)
 	if err != nil {
 		return nil, err
 	}
@@ -102,9 +105,10 @@ func (s *Service) Toggle(ctx context.Context, threadID, userID string, role mode
 	} else {
 		// Create new vote (toggle on).
 		v := &models.Vote{
-			ThreadID: threadID,
-			UserID:   userID,
-			Weight:   weight,
+			EntityType: entityType,
+			EntityID:   entityID,
+			UserID:     userID,
+			Weight:     weight,
 		}
 		if err := s.repo.Create(ctx, v); err != nil {
 			return nil, err
@@ -112,12 +116,14 @@ func (s *Service) Toggle(ctx context.Context, threadID, userID string, role mode
 		result.Voted = true
 	}
 
-	// Recalculate and update the thread's VoteScore.
-	score, err := s.repo.RecalculateThreadScore(ctx, threadID)
-	if err != nil {
-		return nil, err
+	// For thread entities: recalculate and update VoteScore.
+	if entityType == "thread" {
+		score, err := s.repo.RecalculateThreadScore(ctx, entityID)
+		if err != nil {
+			return nil, err
+		}
+		result.VoteScore = score
 	}
-	result.VoteScore = score
 
 	return result, nil
 }

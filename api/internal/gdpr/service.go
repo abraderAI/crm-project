@@ -185,8 +185,10 @@ func (s *Service) PurgeOrg(ctx context.Context, orgID string) error {
 					if err := tx.Unscoped().Where("thread_id = ?", th.ID).Delete(&models.Message{}).Error; err != nil {
 						return fmt.Errorf("purging messages: %w", err)
 					}
-					// Delete votes for thread.
-					if err := tx.Unscoped().Where("thread_id = ?", th.ID).Delete(&models.Vote{}).Error; err != nil {
+					// Delete votes for thread (entity_type='thread', entity_id=thread.ID).
+					if err := tx.Unscoped().
+						Where("entity_type = ? AND entity_id = ?", "thread", th.ID).
+						Delete(&models.Vote{}).Error; err != nil {
 						return fmt.Errorf("purging votes: %w", err)
 					}
 					// Delete revisions for thread.

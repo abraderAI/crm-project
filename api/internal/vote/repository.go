@@ -21,11 +21,11 @@ func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{db: db}
 }
 
-// FindByUserAndThread returns a vote if the user has already voted on the thread.
-func (r *Repository) FindByUserAndThread(ctx context.Context, userID, threadID string) (*models.Vote, error) {
+// FindByUserAndEntity returns a vote if the user has already voted on the entity.
+func (r *Repository) FindByUserAndEntity(ctx context.Context, userID, entityType, entityID string) (*models.Vote, error) {
 	var vote models.Vote
 	err := r.db.WithContext(ctx).
-		Where("user_id = ? AND thread_id = ?", userID, threadID).
+		Where("user_id = ? AND entity_type = ? AND entity_id = ?", userID, entityType, entityID).
 		First(&vote).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -60,7 +60,7 @@ func (r *Repository) RecalculateThreadScore(ctx context.Context, threadID string
 	var total int64
 	err := r.db.WithContext(ctx).
 		Model(&models.Vote{}).
-		Where("thread_id = ?", threadID).
+		Where("entity_type = 'thread' AND entity_id = ?", threadID).
 		Select("COALESCE(SUM(weight), 0)").
 		Row().Scan(&total)
 	if err != nil {
