@@ -128,6 +128,14 @@ func (r *Repository) SetMetadata(ctx context.Context, id, merged string) error {
 	return nil
 }
 
+// CreateRevision stores a revision record for space state changes.
+func (r *Repository) CreateRevision(ctx context.Context, rev *models.Revision) error {
+	if err := r.db.WithContext(ctx).Create(rev).Error; err != nil {
+		return fmt.Errorf("creating space revision: %w", err)
+	}
+	return nil
+}
+
 // SlugExistsInOrg checks if a slug is already taken within the org.
 func (r *Repository) SlugExistsInOrg(ctx context.Context, orgID, slug string) (bool, error) {
 	var count int64

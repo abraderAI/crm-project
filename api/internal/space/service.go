@@ -2,6 +2,7 @@ package space
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/abraderAI/crm-project/api/internal/models"
@@ -102,6 +103,8 @@ func (s *Service) Update(ctx context.Context, orgID, idOrSlug string, input Upda
 		return nil, nil
 	}
 
+	prevJSON, _ := json.Marshal(map[string]string{"name": sp.Name, "description": sp.Description})
+
 	if input.Name != nil && *input.Name != "" {
 		sp.Name = *input.Name
 		newSlug := slug.Generate(*input.Name)
@@ -143,6 +146,15 @@ func (s *Service) Update(ctx context.Context, orgID, idOrSlug string, input Upda
 	if err := s.repo.Update(ctx, sp); err != nil {
 		return nil, err
 	}
+
+	rev := &models.Revision{
+		EntityType:      "space",
+		EntityID:        sp.ID,
+		PreviousContent: string(prevJSON),
+		EditorID:        "",
+	}
+	_ = s.repo.CreateRevision(ctx, rev)
+
 	return sp, nil
 }
 

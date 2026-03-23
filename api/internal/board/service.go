@@ -2,6 +2,7 @@ package board
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/abraderAI/crm-project/api/internal/models"
@@ -93,6 +94,8 @@ func (s *Service) Update(ctx context.Context, spaceID, idOrSlug string, input Up
 		return nil, nil
 	}
 
+	prevJSON, _ := json.Marshal(map[string]string{"name": b.Name, "description": b.Description})
+
 	if input.Name != nil && *input.Name != "" {
 		b.Name = *input.Name
 		newSlug := slug.Generate(*input.Name)
@@ -128,6 +131,15 @@ func (s *Service) Update(ctx context.Context, spaceID, idOrSlug string, input Up
 	if err := s.repo.Update(ctx, b); err != nil {
 		return nil, err
 	}
+
+	rev := &models.Revision{
+		EntityType:      "board",
+		EntityID:        b.ID,
+		PreviousContent: string(prevJSON),
+		EditorID:        "",
+	}
+	_ = s.repo.CreateRevision(ctx, rev)
+
 	return b, nil
 }
 

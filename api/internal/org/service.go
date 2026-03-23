@@ -2,6 +2,7 @@ package org
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/abraderAI/crm-project/api/internal/models"
@@ -93,6 +94,9 @@ func (s *Service) Update(ctx context.Context, idOrSlug string, input UpdateInput
 		return nil, nil
 	}
 
+	// Snapshot previous state for revision.
+	prevJSON, _ := json.Marshal(map[string]string{"name": org.Name, "description": org.Description})
+
 	if input.Name != nil && *input.Name != "" {
 		org.Name = *input.Name
 		// Regenerate slug on rename.
@@ -129,6 +133,16 @@ func (s *Service) Update(ctx context.Context, idOrSlug string, input UpdateInput
 	if err := s.repo.Update(ctx, org); err != nil {
 		return nil, err
 	}
+
+	// Save revision — best-effort.
+	rev := &models.Revision{
+		EntityType:      "org",
+		EntityID:        org.ID,
+		PreviousContent: string(prevJSON),
+		EditorID:        "",
+	}
+	_ = s.repo.CreateRevision(ctx, rev)
+
 	return org, nil
 }
 
