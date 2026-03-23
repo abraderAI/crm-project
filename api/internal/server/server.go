@@ -136,6 +136,9 @@ func NewRouter(cfg Config) http.Handler {
 			authed.Get("/orgs/{org}", h.orgHandler.Get)
 			authed.Patch("/orgs/{org}", h.orgHandler.Update)
 			authed.Delete("/orgs/{org}", h.orgHandler.Delete)
+			// Org metadata sub-resource.
+			authed.Get("/orgs/{org}/metadata", h.orgMetaHandler.Get)
+			authed.Patch("/orgs/{org}/metadata", h.orgMetaHandler.Patch)
 
 			// API key management routes.
 			authed.Route("/orgs/{org}/api-keys", func(ak chi.Router) {
@@ -267,6 +270,9 @@ func NewRouter(cfg Config) http.Handler {
 				sp.Get("/{space}", h.spaceHandler.Get)
 				sp.Patch("/{space}", h.spaceHandler.Update)
 				sp.Delete("/{space}", h.spaceHandler.Delete)
+				// Space metadata sub-resource (UUID required for {space}).
+				sp.Get("/{space}/metadata", h.spaceMetaHandler.Get)
+				sp.Patch("/{space}/metadata", h.spaceMetaHandler.Patch)
 
 				// Space membership routes.
 				sp.Route("/{space}/members", func(m chi.Router) {
@@ -275,15 +281,18 @@ func NewRouter(cfg Config) http.Handler {
 					m.Delete("/{userID}", h.memberHandler.RemoveSpaceMember)
 				})
 
-				// Board routes.
-				sp.Route("/{space}/boards", func(bd chi.Router) {
-					bd.Post("/", h.boardHandler.Create)
-					bd.Get("/", h.boardHandler.List)
-					bd.Get("/{board}", h.boardHandler.Get)
-					bd.Patch("/{board}", h.boardHandler.Update)
-					bd.Delete("/{board}", h.boardHandler.Delete)
-					bd.Post("/{board}/lock", h.boardHandler.Lock)
-					bd.Post("/{board}/unlock", h.boardHandler.Unlock)
+					// Board routes.
+					sp.Route("/{space}/boards", func(bd chi.Router) {
+						bd.Post("/", h.boardHandler.Create)
+						bd.Get("/", h.boardHandler.List)
+						bd.Get("/{board}", h.boardHandler.Get)
+						bd.Patch("/{board}", h.boardHandler.Update)
+						bd.Delete("/{board}", h.boardHandler.Delete)
+						bd.Post("/{board}/lock", h.boardHandler.Lock)
+						bd.Post("/{board}/unlock", h.boardHandler.Unlock)
+						// Board metadata sub-resource (UUID required for {board}).
+						bd.Get("/{board}/metadata", h.boardMetaHandler.Get)
+						bd.Patch("/{board}/metadata", h.boardMetaHandler.Patch)
 
 					// Board membership routes.
 					bd.Route("/{board}/members", func(m chi.Router) {
@@ -292,37 +301,43 @@ func NewRouter(cfg Config) http.Handler {
 						m.Delete("/{userID}", h.memberHandler.RemoveBoardMember)
 					})
 
-					// Thread routes.
-					bd.Route("/{board}/threads", func(th chi.Router) {
-						th.Post("/", h.threadHandler.Create)
-						th.Get("/", h.threadHandler.List)
-						th.Get("/{thread}", h.threadHandler.Get)
-						th.Patch("/{thread}", h.threadHandler.Update)
-						th.Delete("/{thread}", h.threadHandler.Delete)
-						th.Post("/{thread}/pin", h.threadHandler.Pin)
-						th.Post("/{thread}/unpin", h.threadHandler.Unpin)
-						th.Post("/{thread}/lock", h.threadHandler.Lock)
-						th.Post("/{thread}/unlock", h.threadHandler.Unlock)
-						th.Post("/{thread}/vote", h.voteHandler.Toggle)
-						th.Post("/{thread}/move", h.modHandler.MoveThread)
-						th.Post("/{thread}/merge", h.modHandler.MergeThread)
-						th.Post("/{thread}/hide", h.modHandler.HideThread)
-						th.Post("/{thread}/unhide", h.modHandler.UnhideThread)
+						// Thread routes.
+						bd.Route("/{board}/threads", func(th chi.Router) {
+							th.Post("/", h.threadHandler.Create)
+							th.Get("/", h.threadHandler.List)
+							th.Get("/{thread}", h.threadHandler.Get)
+							th.Patch("/{thread}", h.threadHandler.Update)
+							th.Delete("/{thread}", h.threadHandler.Delete)
+							th.Post("/{thread}/pin", h.threadHandler.Pin)
+							th.Post("/{thread}/unpin", h.threadHandler.Unpin)
+							th.Post("/{thread}/lock", h.threadHandler.Lock)
+							th.Post("/{thread}/unlock", h.threadHandler.Unlock)
+							th.Post("/{thread}/vote", h.voteHandler.Toggle)
+							th.Post("/{thread}/move", h.modHandler.MoveThread)
+							th.Post("/{thread}/merge", h.modHandler.MergeThread)
+							th.Post("/{thread}/hide", h.modHandler.HideThread)
+							th.Post("/{thread}/unhide", h.modHandler.UnhideThread)
+							// Thread metadata sub-resource (UUID required for {thread}).
+							th.Get("/{thread}/metadata", h.threadMetaHandler.Get)
+							th.Patch("/{thread}/metadata", h.threadMetaHandler.Patch)
 
-						// CRM pipeline routes.
-						th.Post("/{thread}/stage", h.pipelineHandler.TransitionStage)
-						th.Post("/{thread}/enrich", h.llmHandler.Enrich)
-						th.Post("/{thread}/provision", h.provisionHandler.Provision)
+							// CRM pipeline routes.
+							th.Post("/{thread}/stage", h.pipelineHandler.TransitionStage)
+							th.Post("/{thread}/enrich", h.llmHandler.Enrich)
+							th.Post("/{thread}/provision", h.provisionHandler.Provision)
 
-						// Message routes.
-						th.Route("/{thread}/messages", func(sg chi.Router) {
-							sg.Post("/", h.msgHandler.Create)
-							sg.Get("/", h.msgHandler.List)
-							sg.Get("/{message}", h.msgHandler.Get)
-							sg.Patch("/{message}", h.msgHandler.Update)
-							sg.Delete("/{message}", h.msgHandler.Delete)
+							// Message routes.
+							th.Route("/{thread}/messages", func(sg chi.Router) {
+								sg.Post("/", h.msgHandler.Create)
+								sg.Get("/", h.msgHandler.List)
+								sg.Get("/{message}", h.msgHandler.Get)
+								sg.Patch("/{message}", h.msgHandler.Update)
+								sg.Delete("/{message}", h.msgHandler.Delete)
+								// Message metadata sub-resource (UUID required for {message}).
+								sg.Get("/{message}/metadata", h.msgMetaHandler.Get)
+								sg.Patch("/{message}/metadata", h.msgMetaHandler.Patch)
+							})
 						})
-					})
 				})
 			})
 
@@ -380,6 +395,9 @@ func NewRouter(cfg Config) http.Handler {
 				gs.Patch("/{slug}", h.globalSpaceHandler.UpdateThread)
 				gs.Get("/{slug}/attachments", h.globalSpaceHandler.ListAttachments)
 				gs.Post("/{slug}/attachments", h.globalSpaceHandler.UploadAttachment)
+				// Global space thread metadata sub-resource.
+				gs.Get("/{slug}/metadata", h.globalSpaceHandler.GetThreadMetadata)
+				gs.Patch("/{slug}/metadata", h.globalSpaceHandler.PatchThreadMetadata)
 			})
 
 			// Notification routes.

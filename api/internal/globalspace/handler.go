@@ -237,6 +237,91 @@ func (h *Handler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	response.Created(w, uploaded)
 }
 
+// GetThreadMetadata handles GET /v1/global-spaces/{space}/threads/{slug}/metadata.
+// Returns {"metadata": {…}} for the specified thread.
+func (h *Handler) GetThreadMetadata(w http.ResponseWriter, r *http.Request) {
+	spaceSlug := chi.URLParam(r, "space")
+	threadSlug := chi.URLParam(r, "slug")
+
+	cv, abort := h.resolveVisibility(w, r, spaceSlug)
+	if abort {
+		return
+	}
+
+	// Verify the caller can see the thread.
+	t, err := h.service.GetThread(r.Context(), spaceSlug, threadSlug, cv)
+	if err != nil {
+		apierrors.InternalError(w, "failed to get thread")
+		return
+	}
+	if t == nil {
+		apierrors.NotFound(w, "thread not found")
+		return
+	}
+
+	raw := t.Metadata
+	if raw == "" {
+		raw = "{}"
+	}
+	response.JSON(w, http.StatusOK, map[string]json.RawMessage{
+		"metadata": json.RawMessage(raw),
+	})
+}
+
+// PatchThreadMetadata handles PATCH /v1/global-spaces/{space}/threads/{slug}/metadata.
+// Deep-merges the request body into the thread's current metadata and returns the updated state.
+func (h *Handler) PatchThreadMetadata(w http.ResponseWriter, r *http.Request) {
+	spaceSlug := chi.URLParam(r, "space")
+	threadSlug := chi.URLParam(r, "slug")
+
+	uc := auth.GetUserContext(r.Context())
+	if uc == nil {
+		apierrors.Unauthorized(w, "authentication required")
+		return
+	}
+
+	cv, abort := h.resolveVisibility(w, r, spaceSlug)
+	if abort {
+		return
+	}
+
+	// Verify the caller can see the thread.
+	t, err := h.service.GetThread(r.Context(), spaceSlug, threadSlug, cv)
+	if err != nil {
+		apierrors.InternalError(w, "failed to get thread")
+		return
+	}
+	if t == nil {
+		apierrors.NotFound(w, "thread not found")
+		return
+	}
+
+	var patch json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+		apierrors.BadRequest(w, "invalid JSON body")
+		return
+	}
+
+	updated, err := h.service.PatchThreadMetadata(r.Context(), spaceSlug, threadSlug, string(patch), uc.UserID, cv)
+	if err != nil {
+		switch err.Error() {
+		case "body must be a JSON object":
+			apierrors.ValidationError(w, err.Error(), nil)
+		default:
+			apierrors.InternalError(w, "failed to update metadata")
+		}
+		return
+	}
+	if updated == nil {
+		apierrors.NotFound(w, "thread not found")
+		return
+	}
+
+	response.JSON(w, http.StatusOK, map[string]json.RawMessage{
+		"metadata": json.RawMessage(*updated),
+	})
+}
+
 // CreateThread handles POST /v1/global-spaces/{space}/threads.
 // Requires authentication. Tier enforcement is handled client-side.
 func (h *Handler) CreateThread(w http.ResponseWriter, r *http.Request) {

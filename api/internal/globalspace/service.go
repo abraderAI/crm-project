@@ -461,6 +461,47 @@ func (s *Service) UploadAttachment(ctx context.Context, spaceSlug, threadSlug, u
 	return s.uploadSvc.Create(ctx, orgID, "thread", t.ID, uploaderID, filename, size, file)
 }
 
+// PatchThreadMetadata deep-merges patch into the thread's metadata and persists it.
+// Returns the updated metadata string, or nil when the thread does not exist or the caller lacks access.
+func (s *Service) PatchThreadMetadata(ctx context.Context, spaceSlug, threadSlug, patch, editorID string, cv *CallerVisibility) (*string, error) {
+	if err := metadata.Validate(patch); err != nil {
+		return nil, fmt.Errorf("body must be a JSON object")
+	}
+
+	// Verify thread exists and caller has access.
+	board, err := s.repo.FindDefaultBoard(ctx, spaceSlug)
+	if err != nil {
+		return nil, fmt.Errorf("patching thread metadata: %w", err)
+	}
+	if board == nil {
+		return nil, nil
+	}
+	t, err := s.repo.FindThreadBySlug(ctx, board.ID, threadSlug)
+	if err != nil {
+		return nil, fmt.Errorf("patching thread metadata: %w", err)
+	}
+	if t == nil {
+		return nil, nil
+	}
+	if spaceSlug == "global-support" && cv != nil && !canSeeThread(cv, t) {
+		return nil, nil
+	}
+
+	current := t.Metadata
+	if current == "" {
+		current = "{}"
+	}
+	merged, err := metadata.DeepMerge(current, patch)
+	if err != nil {
+		return nil, fmt.Errorf("merging thread metadata: %w", err)
+	}
+
+	if err := s.repo.SetThreadMetadata(ctx, spaceSlug, threadSlug, merged); err != nil {
+		return nil, fmt.Errorf("persisting thread metadata: %w", err)
+	}
+	return &merged, nil
+}
+
 // TicketNumberer can assign sequential ticket numbers to support threads.
 // It is satisfied by the support.Repository type.
 type TicketNumberer interface {

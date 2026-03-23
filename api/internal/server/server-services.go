@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/abraderAI/crm-project/api/internal/admin"
 	"github.com/abraderAI/crm-project/api/internal/audit"
@@ -39,14 +42,21 @@ import (
 	"github.com/abraderAI/crm-project/api/internal/vote"
 	"github.com/abraderAI/crm-project/api/internal/webhook"
 	ws "github.com/abraderAI/crm-project/api/internal/websocket"
+	pkgmeta "github.com/abraderAI/crm-project/api/pkg/metadata"
 )
 
 // serverHandlers holds all initialized request handlers and selected services
 // needed by the router's middleware and route closures.
 type serverHandlers struct {
-	jwtValidator       *auth.JWTValidator
-	apiKeyService      *auth.APIKeyService
-	apiKeyHandler      *auth.APIKeyHandler
+	jwtValidator        *auth.JWTValidator
+	apiKeyService       *auth.APIKeyService
+	apiKeyHandler       *auth.APIKeyHandler
+	// Metadata sub-resource handlers for each SOSBTM level.
+	orgMetaHandler    *pkgmeta.Handler
+	spaceMetaHandler  *pkgmeta.Handler
+	boardMetaHandler  *pkgmeta.Handler
+	threadMetaHandler *pkgmeta.Handler
+	msgMetaHandler    *pkgmeta.Handler
 	wsHub              *ws.Hub
 	wsHandler          *ws.Handler
 	healthHandler      *health.Handler
@@ -132,6 +142,23 @@ func newHandlers(cfg Config) serverHandlers {
 	msgRepo := message.NewRepository(cfg.DB)
 	msgService := message.NewService(msgRepo)
 	msgHandler := message.NewHandler(msgService)
+
+	// Metadata sub-resource handlers — one per SOSBTM level.
+	orgMetaHandler := pkgmeta.NewHandler(orgRepo, func(r *http.Request) string {
+		return chi.URLParam(r, "org")
+	})
+	spaceMetaHandler := pkgmeta.NewHandler(spaceRepo, func(r *http.Request) string {
+		return chi.URLParam(r, "space")
+	})
+	boardMetaHandler := pkgmeta.NewHandler(boardRepo, func(r *http.Request) string {
+		return chi.URLParam(r, "board")
+	})
+	threadMetaHandler := pkgmeta.NewHandler(threadRepo, func(r *http.Request) string {
+		return chi.URLParam(r, "thread")
+	})
+	msgMetaHandler := pkgmeta.NewHandler(msgRepo, func(r *http.Request) string {
+		return chi.URLParam(r, "message")
+	})
 
 	memberRepo := membership.NewRepository(cfg.DB)
 	memberHandler := membership.NewHandler(memberRepo)
@@ -276,9 +303,14 @@ func newHandlers(cfg Config) serverHandlers {
 	chatHandler := chat.NewHandler(chatService, chatJWTSecret)
 
 	return serverHandlers{
-		jwtValidator:       jwtValidator,
-		apiKeyService:      apiKeyService,
-		apiKeyHandler:      apiKeyHandler,
+		jwtValidator:        jwtValidator,
+		apiKeyService:       apiKeyService,
+		apiKeyHandler:       apiKeyHandler,
+		orgMetaHandler:      orgMetaHandler,
+		spaceMetaHandler:    spaceMetaHandler,
+		boardMetaHandler:    boardMetaHandler,
+		threadMetaHandler:   threadMetaHandler,
+		msgMetaHandler:      msgMetaHandler,
 		wsHub:              wsHub,
 		wsHandler:          wsHandler,
 		healthHandler:      healthHandler,

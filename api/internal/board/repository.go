@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/abraderAI/crm-project/api/internal/models"
+	"github.com/abraderAI/crm-project/api/pkg/metadata"
 	"github.com/abraderAI/crm-project/api/pkg/pagination"
 )
 
@@ -95,6 +96,34 @@ func (r *Repository) Delete(ctx context.Context, id string) error {
 	}
 	if result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// LoadMetadata returns the JSON metadata string for the board with the given UUID.
+// Returns metadata.ErrEntityNotFound when the board does not exist.
+func (r *Repository) LoadMetadata(ctx context.Context, id string) (string, error) {
+	var b models.Board
+	if err := r.db.WithContext(ctx).Select("id", "metadata").First(&b, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", metadata.ErrEntityNotFound
+		}
+		return "", fmt.Errorf("loading board metadata: %w", err)
+	}
+	return b.Metadata, nil
+}
+
+// SetMetadata persists the merged metadata string for the board with the given UUID.
+// Returns metadata.ErrEntityNotFound when the board does not exist.
+func (r *Repository) SetMetadata(ctx context.Context, id, merged string) error {
+	result := r.db.WithContext(ctx).Model(&models.Board{}).
+		Where("id = ?", id).
+		Update("metadata", merged)
+	if result.Error != nil {
+		return fmt.Errorf("setting board metadata: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return metadata.ErrEntityNotFound
 	}
 	return nil
 }

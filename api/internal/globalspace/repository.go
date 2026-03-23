@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/abraderAI/crm-project/api/internal/models"
+	"github.com/abraderAI/crm-project/api/pkg/metadata"
 	"github.com/abraderAI/crm-project/api/pkg/pagination"
 )
 
@@ -251,6 +252,52 @@ func (r *Repository) IsDeftOrAdmin(ctx context.Context, userID string) (bool, er
 		return false, fmt.Errorf("checking deft membership: %w", err)
 	}
 	return memberCount > 0, nil
+}
+
+// LoadThreadMetadata returns the JSON metadata string for the thread identified by
+// spaceSlug and threadSlug. Returns metadata.ErrEntityNotFound when not found.
+func (r *Repository) LoadThreadMetadata(ctx context.Context, spaceSlug, threadSlug string) (string, error) {
+	board, err := r.FindDefaultBoard(ctx, spaceSlug)
+	if err != nil {
+		return "", err
+	}
+	if board == nil {
+		return "", metadata.ErrEntityNotFound
+	}
+	t, err := r.FindThreadBySlug(ctx, board.ID, threadSlug)
+	if err != nil {
+		return "", err
+	}
+	if t == nil {
+		return "", metadata.ErrEntityNotFound
+	}
+	return t.Metadata, nil
+}
+
+// SetThreadMetadata persists merged metadata for the thread identified by spaceSlug and threadSlug.
+// Returns metadata.ErrEntityNotFound when not found.
+func (r *Repository) SetThreadMetadata(ctx context.Context, spaceSlug, threadSlug, merged string) error {
+	board, err := r.FindDefaultBoard(ctx, spaceSlug)
+	if err != nil {
+		return err
+	}
+	if board == nil {
+		return metadata.ErrEntityNotFound
+	}
+	t, err := r.FindThreadBySlug(ctx, board.ID, threadSlug)
+	if err != nil {
+		return err
+	}
+	if t == nil {
+		return metadata.ErrEntityNotFound
+	}
+	result := r.db.WithContext(ctx).Model(&models.Thread{}).
+		Where("id = ?", t.ID).
+		Update("metadata", merged)
+	if result.Error != nil {
+		return fmt.Errorf("setting global space thread metadata: %w", result.Error)
+	}
+	return nil
 }
 
 // GetOrgNamesByIDs returns a map of org ID → org name for the given IDs.

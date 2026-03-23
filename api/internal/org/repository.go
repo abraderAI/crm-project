@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/abraderAI/crm-project/api/internal/models"
+	"github.com/abraderAI/crm-project/api/pkg/metadata"
 	"github.com/abraderAI/crm-project/api/pkg/pagination"
 )
 
@@ -97,6 +98,37 @@ func (r *Repository) Delete(ctx context.Context, id string) error {
 	}
 	if result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// LoadMetadata returns the JSON metadata string for the org identified by idOrSlug.
+// Returns metadata.ErrEntityNotFound when the org does not exist.
+func (r *Repository) LoadMetadata(ctx context.Context, idOrSlug string) (string, error) {
+	org, err := r.FindByIDOrSlug(ctx, idOrSlug)
+	if err != nil {
+		return "", err
+	}
+	if org == nil {
+		return "", metadata.ErrEntityNotFound
+	}
+	return org.Metadata, nil
+}
+
+// SetMetadata persists the merged metadata string for the org identified by idOrSlug.
+// Returns metadata.ErrEntityNotFound when the org does not exist.
+func (r *Repository) SetMetadata(ctx context.Context, idOrSlug, merged string) error {
+	org, err := r.FindByIDOrSlug(ctx, idOrSlug)
+	if err != nil {
+		return err
+	}
+	if org == nil {
+		return metadata.ErrEntityNotFound
+	}
+	if err := r.db.WithContext(ctx).Model(&models.Org{}).
+		Where("id = ?", org.ID).
+		Update("metadata", merged).Error; err != nil {
+		return fmt.Errorf("setting org metadata: %w", err)
 	}
 	return nil
 }
