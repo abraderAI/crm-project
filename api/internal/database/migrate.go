@@ -48,6 +48,7 @@ func allModels() []any {
 		&models.UserHomePreferences{},
 		&models.Lead{},
 		&models.TicketCounter{},
+		&models.RBACPolicyOverride{},
 	}
 }
 

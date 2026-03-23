@@ -17,7 +17,8 @@ import (
 	"github.com/abraderAI/crm-project/api/pkg/response"
 )
 
-const rbacOverrideKey = "rbac_policy_override"
+// rbacOverrideKey is the singleton primary key used in the rbac_policy_overrides table.
+const rbacOverrideKey = "singleton"
 
 // RBACOverride represents an override to the base RBAC policy.
 type RBACOverride struct {
@@ -51,10 +52,10 @@ type EffectiveRoles struct {
 	Permissions map[string][]string `json:"permissions"`
 }
 
-// GetRBACOverride loads the stored RBAC override from system_settings.
+// GetRBACOverride loads the stored RBAC override from the dedicated rbac_policy_overrides table.
 func (s *Service) GetRBACOverride(ctx context.Context) (*RBACOverride, error) {
-	var setting models.SystemSetting
-	err := s.db.WithContext(ctx).Where("key = ?", rbacOverrideKey).First(&setting).Error
+	var row models.RBACPolicyOverride
+	err := s.db.WithContext(ctx).Where("key = ?", rbacOverrideKey).First(&row).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -62,7 +63,7 @@ func (s *Service) GetRBACOverride(ctx context.Context) (*RBACOverride, error) {
 		return nil, fmt.Errorf("getting RBAC override: %w", err)
 	}
 	var override RBACOverride
-	if err := json.Unmarshal([]byte(setting.Value), &override); err != nil {
+	if err := json.Unmarshal([]byte(row.Value), &override); err != nil {
 		return nil, fmt.Errorf("parsing RBAC override: %w", err)
 	}
 	return &override, nil
@@ -126,7 +127,7 @@ func (s *Service) GetEffectivePolicy(ctx context.Context, basePolicy *config.RBA
 	return effective, nil
 }
 
-// UpdateRBACOverride validates and stores RBAC policy overrides.
+// UpdateRBACOverride validates and stores RBAC policy overrides in the dedicated table.
 func (s *Service) UpdateRBACOverride(ctx context.Context, override RBACOverride, updatedBy string) error {
 	// Validate: any role in permissions override must be valid.
 	if override.Roles != nil {
@@ -154,16 +155,16 @@ func (s *Service) UpdateRBACOverride(ctx context.Context, override RBACOverride,
 		return fmt.Errorf("serializing RBAC override: %w", err)
 	}
 
-	setting := models.SystemSetting{
+	row := models.RBACPolicyOverride{
 		Key:       rbacOverrideKey,
 		Value:     string(overrideJSON),
 		UpdatedBy: updatedBy,
 	}
 	return s.db.WithContext(ctx).Where("key = ?", rbacOverrideKey).
 		Assign(map[string]any{
-			"value":      setting.Value,
-			"updated_by": setting.UpdatedBy,
-		}).FirstOrCreate(&setting).Error
+			"value":      row.Value,
+			"updated_by": row.UpdatedBy,
+		}).FirstOrCreate(&row).Error
 }
 
 // PreviewRBACRole does a dry-run role resolution under a proposed override.

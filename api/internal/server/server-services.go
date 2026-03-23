@@ -45,6 +45,20 @@ import (
 	pkgmeta "github.com/abraderAI/crm-project/api/pkg/metadata"
 )
 
+// globalSpaceStoreAdapter adapts globalspace.Repository to the pkgmeta.Store interface
+// for the global-space entity itself (targeting the Space record, not a thread).
+type globalSpaceStoreAdapter struct {
+	repo *globalspace.Repository
+}
+
+func (a *globalSpaceStoreAdapter) LoadMetadata(ctx context.Context, slug string) (string, error) {
+	return a.repo.LoadSpaceMetadata(ctx, slug)
+}
+
+func (a *globalSpaceStoreAdapter) SetMetadata(ctx context.Context, slug, merged string) error {
+	return a.repo.SetSpaceMetadata(ctx, slug, merged)
+}
+
 // serverHandlers holds all initialized request handlers and selected services
 // needed by the router's middleware and route closures.
 type serverHandlers struct {
@@ -52,11 +66,12 @@ type serverHandlers struct {
 	apiKeyService       *auth.APIKeyService
 	apiKeyHandler       *auth.APIKeyHandler
 	// Metadata sub-resource handlers for each SOSBTM level.
-	orgMetaHandler    *pkgmeta.Handler
-	spaceMetaHandler  *pkgmeta.Handler
-	boardMetaHandler  *pkgmeta.Handler
-	threadMetaHandler *pkgmeta.Handler
-	msgMetaHandler    *pkgmeta.Handler
+	orgMetaHandler         *pkgmeta.Handler
+	spaceMetaHandler       *pkgmeta.Handler
+	boardMetaHandler       *pkgmeta.Handler
+	threadMetaHandler      *pkgmeta.Handler
+	msgMetaHandler         *pkgmeta.Handler
+	globalSpaceMetaHandler *pkgmeta.Handler
 	wsHub              *ws.Hub
 	wsHandler          *ws.Handler
 	healthHandler      *health.Handler
@@ -285,6 +300,12 @@ func newHandlers(cfg Config) serverHandlers {
 	globalSpaceService := globalspace.NewService(globalSpaceRepo, cfg.EventBus, uploadService)
 	globalSpaceHandler := globalspace.NewHandler(globalSpaceService)
 
+	// Admin-level global-space entity metadata handler (targets the Space record, not thread).
+	globalSpaceMetaHandler := pkgmeta.NewHandler(
+		&globalSpaceStoreAdapter{repo: globalSpaceRepo},
+		func(r *http.Request) string { return chi.URLParam(r, "space") },
+	)
+
 	// Support ticket entry handler.
 	supportRepo := support.NewRepository(cfg.DB)
 	supportSvc := support.NewService(supportRepo, eventBus)
@@ -346,7 +367,8 @@ func newHandlers(cfg Config) serverHandlers {
 		voiceLKWebhook:     voiceLKWebhook,
 		voiceLKBridge:      voiceLKBridge,
 		voiceLKPhone:       voiceLKPhone,
-		globalSpaceHandler: globalSpaceHandler,
-		supportHandler:     supportHandler,
+		globalSpaceHandler:     globalSpaceHandler,
+		globalSpaceMetaHandler: globalSpaceMetaHandler,
+		supportHandler:         supportHandler,
 	}
 }

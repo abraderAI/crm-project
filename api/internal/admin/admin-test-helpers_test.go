@@ -59,6 +59,7 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		&models.LoginEvent{},
 		&models.FailedAuth{},
 		&models.LLMUsageLog{},
+		&models.RBACPolicyOverride{},
 	))
 	return db
 }

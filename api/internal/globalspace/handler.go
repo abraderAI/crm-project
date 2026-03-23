@@ -86,9 +86,10 @@ func (h *Handler) ListThreads(w http.ResponseWriter, r *http.Request) {
 
 // createThreadRequest is the request body for POST /v1/global-spaces/{space}/threads.
 type createThreadRequest struct {
-	Title string  `json:"title"`
-	Body  string  `json:"body"`
-	OrgID *string `json:"org_id"`
+	Title    string  `json:"title"`
+	Body     string  `json:"body"`
+	OrgID    *string `json:"org_id"`
+	Metadata string  `json:"metadata"` // optional JSON object
 }
 
 // GetThread handles GET /v1/global-spaces/{space}/threads/{slug}.

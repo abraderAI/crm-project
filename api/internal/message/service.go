@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/abraderAI/crm-project/api/internal/models"
+	pkgmeta "github.com/abraderAI/crm-project/api/pkg/metadata"
 	"github.com/abraderAI/crm-project/api/pkg/pagination"
 )
 
@@ -70,7 +71,8 @@ func (s *Service) List(ctx context.Context, threadID string, params pagination.P
 
 // UpdateInput holds partial update data for a Message.
 type UpdateInput struct {
-	Body *string `json:"body"`
+	Body     *string `json:"body"`
+	Metadata *string `json:"metadata"`
 }
 
 // Update applies partial updates to a Message (author-only, creates revision).
@@ -90,12 +92,20 @@ func (s *Service) Update(ctx context.Context, threadID, msgID, editorID string, 
 
 	// Create revision before update.
 	prevContent := map[string]string{
-		"body": msg.Body,
+		"body":     msg.Body,
+		"metadata": msg.Metadata,
 	}
 	prevJSON, _ := json.Marshal(prevContent)
 
 	if input.Body != nil {
 		msg.Body = *input.Body
+	}
+	if input.Metadata != nil {
+		merged, err := pkgmeta.DeepMerge(msg.Metadata, *input.Metadata)
+		if err != nil {
+			return nil, fmt.Errorf("merging message metadata: %w", err)
+		}
+		msg.Metadata = merged
 	}
 
 	if err := s.repo.Update(ctx, msg); err != nil {

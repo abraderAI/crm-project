@@ -145,7 +145,18 @@ func (s *Service) UpdateSettings(ctx context.Context, patch map[string]json.RawM
 	})
 }
 
-// GetSettings handles GET /v1/admin/settings.
+// GetMetadata handles GET /v1/admin/metadata.
+// Returns system settings wrapped in the canonical metadata envelope: {"metadata": {…}}.
+func (h *Handler) GetMetadata(w http.ResponseWriter, r *http.Request) {
+	settings, err := h.service.GetAllSettings(r.Context())
+	if err != nil {
+		apierrors.InternalError(w, "failed to get metadata")
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]any{"metadata": settings})
+}
+
+// GetSettings handles GET /v1/admin/settings (deprecated — use /admin/metadata).
 func (h *Handler) GetSettings(w http.ResponseWriter, r *http.Request) {
 	settings, err := h.service.GetAllSettings(r.Context())
 	if err != nil {
@@ -155,7 +166,41 @@ func (h *Handler) GetSettings(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, settings)
 }
 
-// PatchSettings handles PATCH /v1/admin/settings.
+// PatchMetadata handles PATCH /v1/admin/metadata.
+// Accepts the same body as PatchSettings and returns the updated state wrapped in {"metadata": {…}}.
+func (h *Handler) PatchMetadata(w http.ResponseWriter, r *http.Request) {
+	var patch map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+		apierrors.BadRequest(w, "invalid request body")
+		return
+	}
+	if len(patch) == 0 {
+		apierrors.ValidationError(w, "at least one setting key is required", nil)
+		return
+	}
+	uc := auth.GetUserContext(r.Context())
+	updatedBy := ""
+	if uc != nil {
+		updatedBy = uc.UserID
+	}
+	if err := h.service.UpdateSettings(r.Context(), patch, updatedBy); err != nil {
+		if isValidationErr(err) {
+			apierrors.ValidationError(w, err.Error(), nil)
+			return
+		}
+		apierrors.InternalError(w, "failed to update metadata")
+		return
+	}
+	audit.CreateAuditEntry(r.Context(), h.auditService, "update", "system_metadata", "metadata", nil, patch)
+	settings, err := h.service.GetAllSettings(r.Context())
+	if err != nil {
+		apierrors.InternalError(w, "failed to get metadata")
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]any{"metadata": settings})
+}
+
+// PatchSettings handles PATCH /v1/admin/settings (deprecated — use /admin/metadata).
 func (h *Handler) PatchSettings(w http.ResponseWriter, r *http.Request) {
 	var patch map[string]json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {

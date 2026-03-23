@@ -184,9 +184,16 @@ func NewRouter(cfg Config) http.Handler {
 				ar.Post("/platform-admins", h.adminHandler.AddPlatformAdmin)
 				ar.Delete("/platform-admins/{user_id}", h.adminHandler.RemovePlatformAdmin)
 
-				// Phase B: Configuration & Monitoring.
-				ar.Get("/settings", h.adminHandler.GetSettings)
-				ar.Patch("/settings", h.adminHandler.PatchSettings)
+					// Phase B: Configuration & Monitoring.
+					// Canonical system metadata endpoints.
+					ar.Get("/metadata", h.adminHandler.GetMetadata)
+					ar.Patch("/metadata", h.adminHandler.PatchMetadata)
+					// Deprecated: use /admin/metadata instead.
+					ar.Get("/settings", h.adminHandler.GetSettings)
+					ar.Patch("/settings", h.adminHandler.PatchSettings)
+					// Admin-level global-space entity metadata.
+					ar.Get("/spaces/{space}/metadata", h.globalSpaceMetaHandler.Get)
+					ar.Patch("/spaces/{space}/metadata", h.globalSpaceMetaHandler.Patch)
 
 				ar.Get("/rbac-policy", h.adminHandler.GetRBACPolicy)
 				ar.Patch("/rbac-policy", h.adminHandler.PatchRBACPolicy)

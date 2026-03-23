@@ -183,9 +183,9 @@ func TestService_UpdateRBACOverride_Idempotent(t *testing.T) {
 	require.NoError(t, svc.UpdateRBACOverride(ctx, override, "admin1"))
 	require.NoError(t, svc.UpdateRBACOverride(ctx, override, "admin1"))
 
-	// Should only have one setting.
+	// Should only have one row in the dedicated override table.
 	var count int64
-	db.Model(&models.SystemSetting{}).Where("key = ?", rbacOverrideKey).Count(&count)
+	db.Model(&models.RBACPolicyOverride{}).Where("key = ?", rbacOverrideKey).Count(&count)
 	assert.Equal(t, int64(1), count)
 }
 

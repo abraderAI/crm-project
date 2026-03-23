@@ -211,6 +211,8 @@ type CreateInput struct {
 	Body string
 	// OrgID associates the thread with an org for scoping (optional).
 	OrgID *string
+	// Metadata is an optional JSON object merged into the thread's initial metadata.
+	Metadata string
 }
 
 // threadTypeForSpace maps a global space slug to the appropriate ThreadType.
@@ -548,12 +550,20 @@ func (s *Service) CreateThread(ctx context.Context, spaceSlug, authorID string, 
 		threadSlug = fmt.Sprintf("%s-%d", baseSlug, i)
 	}
 
+	initialMeta := "{}"
+	if input.Metadata != "" {
+		if err := metadata.Validate(input.Metadata); err != nil {
+			return nil, fmt.Errorf("invalid metadata: %w", err)
+		}
+		initialMeta = input.Metadata
+	}
+
 	t := &models.Thread{
 		BoardID:    board.ID,
 		Title:      input.Title,
 		Body:       input.Body,
 		Slug:       threadSlug,
-		Metadata:   "{}",
+		Metadata:   initialMeta,
 		AuthorID:   authorID,
 		ThreadType: threadTypeForSpace(spaceSlug),
 		Visibility: models.ThreadVisibilityOrgOnly,

@@ -254,6 +254,37 @@ func (r *Repository) IsDeftOrAdmin(ctx context.Context, userID string) (bool, er
 	return memberCount > 0, nil
 }
 
+// LoadSpaceMetadata returns the JSON metadata string for the global space identified
+// by slug. The id parameter is the space slug. Returns metadata.ErrEntityNotFound
+// when the space does not exist.
+func (r *Repository) LoadSpaceMetadata(ctx context.Context, slug string) (string, error) {
+	var sp models.Space
+	if err := r.db.WithContext(ctx).Select("id", "metadata").
+		Where("slug = ? AND deleted_at IS NULL", slug).
+		First(&sp).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", metadata.ErrEntityNotFound
+		}
+		return "", fmt.Errorf("loading global space metadata: %w", err)
+	}
+	return sp.Metadata, nil
+}
+
+// SetSpaceMetadata persists merged metadata for the global space identified by slug.
+// Returns metadata.ErrEntityNotFound when the space does not exist.
+func (r *Repository) SetSpaceMetadata(ctx context.Context, slug, merged string) error {
+	result := r.db.WithContext(ctx).Model(&models.Space{}).
+		Where("slug = ? AND deleted_at IS NULL", slug).
+		Update("metadata", merged)
+	if result.Error != nil {
+		return fmt.Errorf("setting global space metadata: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return metadata.ErrEntityNotFound
+	}
+	return nil
+}
+
 // LoadThreadMetadata returns the JSON metadata string for the thread identified by
 // spaceSlug and threadSlug. Returns metadata.ErrEntityNotFound when not found.
 func (r *Repository) LoadThreadMetadata(ctx context.Context, spaceSlug, threadSlug string) (string, error) {
