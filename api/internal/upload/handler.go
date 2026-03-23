@@ -104,6 +104,25 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, reader)
 }
 
+// ListForEntity handles GET /…/attachments.
+// Returns all uploads associated with the entity identified by entityType and the
+// chi URL parameter paramName. Only usable when uploadHandler is non-nil.
+func (h *Handler) ListForEntity(entityType, paramName string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		entityID := chi.URLParam(r, paramName)
+		if entityID == "" {
+			apierrors.BadRequest(w, "missing entity identifier")
+			return
+		}
+		uploads, err := h.service.ListByEntity(r.Context(), entityType, entityID)
+		if err != nil {
+			apierrors.InternalError(w, "failed to list attachments")
+			return
+		}
+		response.JSON(w, http.StatusOK, uploads)
+	}
+}
+
 // Delete handles DELETE /v1/uploads/{id}.
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")

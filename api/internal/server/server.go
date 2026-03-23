@@ -293,6 +293,10 @@ func NewRouter(cfg Config) http.Handler {
 				sp.Get("/{space}/states", h.entityStateHandler.GetStatesFunc("space", "space"))
 				sp.Post("/{space}/lock", h.entityStateHandler.SetStateFunc("space", "space", "locked", true))
 				sp.Post("/{space}/unlock", h.entityStateHandler.SetStateFunc("space", "space", "locked", false))
+				// Space attachments.
+				if h.uploadHandler != nil {
+					sp.Get("/{space}/attachments", h.uploadHandler.ListForEntity("space", "space"))
+				}
 
 				// Space membership routes.
 				sp.Route("/{space}/members", func(m chi.Router) {
@@ -315,6 +319,10 @@ func NewRouter(cfg Config) http.Handler {
 					bd.Patch("/{board}/metadata", h.boardMetaHandler.Patch)
 					// Board vote.
 					bd.Post("/{board}/vote", h.voteHandler.ToggleForEntityType("board", "board"))
+					// Board attachments.
+					if h.uploadHandler != nil {
+						bd.Get("/{board}/attachments", h.uploadHandler.ListForEntity("board", "board"))
+					}
 
 					// Board membership routes.
 					bd.Route("/{board}/members", func(m chi.Router) {
@@ -364,6 +372,11 @@ func NewRouter(cfg Config) http.Handler {
 								sg.Get("/{message}/states", h.entityStateHandler.GetStatesFunc("message", "message"))
 								sg.Post("/{message}/hide", h.entityStateHandler.SetStateFunc("message", "message", "hidden", true))
 								sg.Post("/{message}/unhide", h.entityStateHandler.SetStateFunc("message", "message", "hidden", false))
+								// Message attachments.
+								if h.uploadHandler != nil {
+									sg.Get("/{message}/attachments", h.uploadHandler.ListForEntity("message", "message"))
+									sg.Post("/{message}/attachments", h.uploadHandler.Create)
+								}
 							})
 						})
 				})
