@@ -10,6 +10,7 @@ import (
 	"github.com/abraderAI/crm-project/api/internal/admin"
 	"github.com/abraderAI/crm-project/api/internal/audit"
 	"github.com/abraderAI/crm-project/api/internal/entitystate"
+	"github.com/abraderAI/crm-project/api/internal/entitywatch"
 	"github.com/abraderAI/crm-project/api/internal/auth"
 	"github.com/abraderAI/crm-project/api/internal/billing"
 	"github.com/abraderAI/crm-project/api/internal/board"
@@ -64,6 +65,7 @@ func (a *globalSpaceStoreAdapter) SetMetadata(ctx context.Context, slug, merged 
 // needed by the router's middleware and route closures.
 type serverHandlers struct {
 	entityStateHandler *entitystate.Handler
+	entityWatchHandler *entitywatch.Handler
 	jwtValidator        *auth.JWTValidator
 	apiKeyService       *auth.APIKeyService
 	apiKeyHandler       *auth.APIKeyHandler
@@ -301,6 +303,10 @@ func newHandlers(cfg Config) serverHandlers {
 	entityStateSvc := entitystate.NewService(cfg.DB)
 	entityStateHandler := entitystate.NewHandler(entityStateSvc)
 
+	// Entity watch handler (user subscriptions to entity events).
+	entityWatchSvc := entitywatch.NewService(cfg.DB)
+	entityWatchHandler := entitywatch.NewHandler(entityWatchSvc)
+
 	// Global space handler (forum, support, leads — slug-based access).
 	globalSpaceRepo := globalspace.NewRepository(cfg.DB)
 	globalSpaceService := globalspace.NewService(globalSpaceRepo, cfg.EventBus, uploadService)
@@ -374,6 +380,7 @@ func newHandlers(cfg Config) serverHandlers {
 		voiceLKBridge:      voiceLKBridge,
 		voiceLKPhone:       voiceLKPhone,
 		entityStateHandler:      entityStateHandler,
+		entityWatchHandler:      entityWatchHandler,
 		globalSpaceHandler:      globalSpaceHandler,
 		globalSpaceMetaHandler: globalSpaceMetaHandler,
 		supportHandler:         supportHandler,

@@ -141,10 +141,13 @@ func NewRouter(cfg Config) http.Handler {
 			authed.Patch("/orgs/{org}/metadata", h.orgMetaHandler.Patch)
 			// Org vote.
 			authed.Post("/orgs/{org}/vote", h.voteHandler.ToggleForEntityType("org", "org"))
-			// Org entity states.
+			// Org entity states + watches + LLM enrichment.
 			authed.Get("/orgs/{org}/states", h.entityStateHandler.GetStatesFunc("org", "org"))
 			authed.Post("/orgs/{org}/lock", h.entityStateHandler.SetStateFunc("org", "org", "locked", true))
 			authed.Post("/orgs/{org}/unlock", h.entityStateHandler.SetStateFunc("org", "org", "locked", false))
+			authed.Post("/orgs/{org}/watch", h.entityWatchHandler.WatchEntityFunc("org", "org"))
+			authed.Delete("/orgs/{org}/watch", h.entityWatchHandler.UnwatchEntityFunc("org", "org"))
+			authed.Post("/orgs/{org}/enrich", h.llmHandler.EnrichForEntityType("org", "org"))
 
 			// API key management routes.
 			authed.Route("/orgs/{org}/api-keys", func(ak chi.Router) {
@@ -289,10 +292,13 @@ func NewRouter(cfg Config) http.Handler {
 				sp.Patch("/{space}/metadata", h.spaceMetaHandler.Patch)
 				// Space vote.
 				sp.Post("/{space}/vote", h.voteHandler.ToggleForEntityType("space", "space"))
-				// Space entity states.
+				// Space entity states + watches + LLM enrichment.
 				sp.Get("/{space}/states", h.entityStateHandler.GetStatesFunc("space", "space"))
 				sp.Post("/{space}/lock", h.entityStateHandler.SetStateFunc("space", "space", "locked", true))
 				sp.Post("/{space}/unlock", h.entityStateHandler.SetStateFunc("space", "space", "locked", false))
+				sp.Post("/{space}/watch", h.entityWatchHandler.WatchEntityFunc("space", "space"))
+				sp.Delete("/{space}/watch", h.entityWatchHandler.UnwatchEntityFunc("space", "space"))
+				sp.Post("/{space}/enrich", h.llmHandler.EnrichForEntityType("space", "space"))
 				// Space attachments.
 				if h.uploadHandler != nil {
 					sp.Get("/{space}/attachments", h.uploadHandler.ListForEntity("space", "space"))
@@ -319,6 +325,10 @@ func NewRouter(cfg Config) http.Handler {
 					bd.Patch("/{board}/metadata", h.boardMetaHandler.Patch)
 					// Board vote.
 					bd.Post("/{board}/vote", h.voteHandler.ToggleForEntityType("board", "board"))
+					// Board watches + LLM enrichment.
+					bd.Post("/{board}/watch", h.entityWatchHandler.WatchEntityFunc("board", "board"))
+					bd.Delete("/{board}/watch", h.entityWatchHandler.UnwatchEntityFunc("board", "board"))
+					bd.Post("/{board}/enrich", h.llmHandler.EnrichForEntityType("board", "board"))
 					// Board attachments.
 					if h.uploadHandler != nil {
 						bd.Get("/{board}/attachments", h.uploadHandler.ListForEntity("board", "board"))
@@ -354,6 +364,9 @@ func NewRouter(cfg Config) http.Handler {
 							// CRM pipeline routes.
 							th.Post("/{thread}/stage", h.pipelineHandler.TransitionStage)
 							th.Post("/{thread}/enrich", h.llmHandler.Enrich)
+							// Thread watches.
+							th.Post("/{thread}/watch", h.entityWatchHandler.WatchEntityFunc("thread", "thread"))
+							th.Delete("/{thread}/watch", h.entityWatchHandler.UnwatchEntityFunc("thread", "thread"))
 							th.Post("/{thread}/provision", h.provisionHandler.Provision)
 
 							// Message routes.

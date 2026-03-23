@@ -49,6 +49,32 @@ func (h *Handler) Enrich(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, result)
 }
 
+// EnrichForEntityType returns an http.HandlerFunc for LLM enrichment of a specific entity type.
+// Currently only "thread" enrichment is fully implemented; other types return 400.
+func (h *Handler) EnrichForEntityType(entityType, paramName string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		entityID := chi.URLParam(r, paramName)
+		if entityID == "" {
+			apierrors.BadRequest(w, "entity identifier is required")
+			return
+		}
+		if entityType != "thread" {
+			apierrors.BadRequest(w, fmt.Sprintf("LLM enrichment is not yet supported for entity type %q", entityType))
+			return
+		}
+		result, err := h.enrichThread(r.Context(), entityID)
+		if err != nil {
+			if err.Error() == "thread not found" {
+				apierrors.NotFound(w, "thread not found")
+				return
+			}
+			apierrors.InternalError(w, fmt.Sprintf("enrichment failed: %s", err.Error()))
+			return
+		}
+		response.JSON(w, http.StatusOK, result)
+	}
+}
+
 // enrichThread performs the enrichment and stores results in thread metadata.
 func (h *Handler) enrichThread(ctx context.Context, threadID string) (*EnrichResult, error) {
 	var thread models.Thread
