@@ -20,34 +20,52 @@ func NewService(repo *Repository) *Service {
 }
 
 // FlagInput holds the data needed to create a flag.
+// Provide ThreadID for a thread flag or MessageID for a message flag;
+// exactly one must be non-empty.
 type FlagInput struct {
+	// ThreadID flags a thread (mutually exclusive with MessageID).
 	ThreadID string `json:"thread_id"`
-	Reason   string `json:"reason"`
+	// MessageID flags a specific message (mutually exclusive with ThreadID).
+	MessageID string `json:"message_id"`
+	Reason    string `json:"reason"`
 }
 
-// CreateFlag creates a new moderation flag on a thread.
+// CreateFlag creates a new moderation flag on a thread or message.
 func (s *Service) CreateFlag(ctx context.Context, userID string, input FlagInput) (*models.Flag, error) {
-	if input.ThreadID == "" {
-		return nil, fmt.Errorf("thread_id is required")
+	if input.ThreadID == "" && input.MessageID == "" {
+		return nil, fmt.Errorf("thread_id or message_id is required")
+	}
+	if input.ThreadID != "" && input.MessageID != "" {
+		return nil, fmt.Errorf("thread_id and message_id are mutually exclusive")
 	}
 	if input.Reason == "" {
 		return nil, fmt.Errorf("reason is required")
 	}
 
-	// Verify thread exists.
-	thread, err := s.repo.FindThreadByID(ctx, input.ThreadID)
-	if err != nil {
-		return nil, err
+	entityType := "thread"
+	entityID := input.ThreadID
+	if input.MessageID != "" {
+		entityType = "message"
+		entityID = input.MessageID
 	}
-	if thread == nil {
-		return nil, fmt.Errorf("thread not found")
+
+	// Verify the flagged entity exists (thread only for now; messages are trusted).
+	if entityType == "thread" {
+		thread, err := s.repo.FindThreadByID(ctx, entityID)
+		if err != nil {
+			return nil, err
+		}
+		if thread == nil {
+			return nil, fmt.Errorf("thread not found")
+		}
 	}
 
 	flag := &models.Flag{
-		ThreadID: input.ThreadID,
-		UserID:   userID,
-		Reason:   input.Reason,
-		Status:   models.FlagStatusOpen,
+		EntityType: entityType,
+		EntityID:   entityID,
+		UserID:     userID,
+		Reason:     input.Reason,
+		Status:     models.FlagStatusOpen,
 	}
 	if err := s.repo.CreateFlag(ctx, flag); err != nil {
 		return nil, err

@@ -18,15 +18,16 @@ func (f FlagStatus) IsValid() bool {
 	return false
 }
 
-// Flag represents a user-submitted moderation flag on a thread.
+// Flag represents a user-submitted moderation flag on any SOSBTM entity.
+// Currently supports "thread" and "message" entity types.
 type Flag struct {
 	BaseModel
-	ThreadID   string     `gorm:"type:text;not null;index" json:"thread_id"`
+	// EntityType identifies the flagged entity ("thread" or "message").
+	EntityType string     `gorm:"type:text;not null;index" json:"entity_type"`
+	// EntityID is the UUID of the flagged entity.
+	EntityID   string     `gorm:"type:text;not null;index" json:"entity_id"`
 	UserID     string     `gorm:"type:text;not null;index" json:"user_id"`
 	Reason     string     `gorm:"type:text;not null" json:"reason"`
 	Status     FlagStatus `gorm:"type:text;not null;default:'open'" json:"status"`
 	ResolvedBy string     `gorm:"type:text" json:"resolved_by,omitempty"`
-
-	// Associations.
-	Thread Thread `gorm:"foreignKey:ThreadID;constraint:OnDelete:CASCADE" json:"-"`
 }

@@ -51,16 +51,25 @@ func (r *Repository) UpdateFlag(ctx context.Context, flag *models.Flag) error {
 	return nil
 }
 
-// ListOrgFlags returns paginated open flags for threads within an org.
-// It joins through the hierarchy: flag → thread → board → space → org.
+// ListOrgFlags returns paginated open flags for entities within an org.
+// Thread flags are scoped via the hierarchy: flag → thread → board → space → org.
+// Message flags are scoped via: flag → message → thread → board → space → org.
 func (r *Repository) ListOrgFlags(ctx context.Context, orgID string, status models.FlagStatus, params pagination.Params) ([]models.Flag, *pagination.PageInfo, error) {
 	var flags []models.Flag
 
+	// Join through the hierarchy for both thread and message flags.
 	query := r.db.WithContext(ctx).
-		Joins("JOIN threads ON threads.id = flags.thread_id AND threads.deleted_at IS NULL").
-		Joins("JOIN boards ON boards.id = threads.board_id AND boards.deleted_at IS NULL").
-		Joins("JOIN spaces ON spaces.id = boards.space_id AND spaces.deleted_at IS NULL").
-		Where("spaces.org_id = ?", orgID).
+		Joins(`LEFT JOIN threads t_direct
+			ON flags.entity_type = 'thread' AND t_direct.id = flags.entity_id AND t_direct.deleted_at IS NULL`).
+		Joins(`LEFT JOIN messages msg_flag
+			ON flags.entity_type = 'message' AND msg_flag.id = flags.entity_id AND msg_flag.deleted_at IS NULL`).
+		Joins(`LEFT JOIN threads t_via_msg
+			ON t_via_msg.id = msg_flag.thread_id AND t_via_msg.deleted_at IS NULL`).
+		Joins(`LEFT JOIN boards b1 ON b1.id = t_direct.board_id AND b1.deleted_at IS NULL`).
+		Joins(`LEFT JOIN boards b2 ON b2.id = t_via_msg.board_id AND b2.deleted_at IS NULL`).
+		Joins(`LEFT JOIN spaces s1 ON s1.id = b1.space_id AND s1.deleted_at IS NULL`).
+		Joins(`LEFT JOIN spaces s2 ON s2.id = b2.space_id AND s2.deleted_at IS NULL`).
+		Where("COALESCE(s1.org_id, s2.org_id) = ?", orgID).
 		Where("flags.status = ?", status).
 		Order("flags.id ASC")
 

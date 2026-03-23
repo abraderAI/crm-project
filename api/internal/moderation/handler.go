@@ -41,7 +41,9 @@ func (h *Handler) CreateFlag(w http.ResponseWriter, r *http.Request) {
 		switch err.Error() {
 		case "thread not found":
 			apierrors.NotFound(w, "thread not found")
-		case "thread_id is required", "reason is required":
+		case "thread_id or message_id is required",
+			"thread_id and message_id are mutually exclusive",
+			"reason is required":
 			apierrors.ValidationError(w, err.Error(), nil)
 		default:
 			apierrors.InternalError(w, "failed to create flag")

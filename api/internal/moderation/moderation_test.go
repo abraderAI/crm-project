@@ -74,14 +74,14 @@ func TestService_CreateFlag(t *testing.T) {
 	assert.Equal(t, "user1", flag.UserID)
 }
 
-func TestService_CreateFlag_MissingThreadID(t *testing.T) {
+func TestService_CreateFlag_MissingEntityID(t *testing.T) {
 	db := testDB(t)
 	svc := NewService(NewRepository(db))
 	ctx := context.Background()
 
 	_, err := svc.CreateFlag(ctx, "user1", FlagInput{Reason: "spam"})
 	assert.Error(t, err)
-	assert.Equal(t, "thread_id is required", err.Error())
+	assert.Equal(t, "thread_id or message_id is required", err.Error())
 }
 
 func TestService_CreateFlag_MissingReason(t *testing.T) {
@@ -440,7 +440,7 @@ func TestRepository_CreateFlag(t *testing.T) {
 	h := seedHierarchy(t, db)
 	ctx := context.Background()
 
-	flag := &models.Flag{ThreadID: h.thread.ID, UserID: "user1", Reason: "test", Status: models.FlagStatusOpen}
+	flag := &models.Flag{EntityType: "thread", EntityID: h.thread.ID, UserID: "user1", Reason: "test", Status: models.FlagStatusOpen}
 	require.NoError(t, repo.CreateFlag(ctx, flag))
 	assert.NotEmpty(t, flag.ID)
 }
@@ -451,7 +451,7 @@ func TestRepository_FindFlagByID(t *testing.T) {
 	h := seedHierarchy(t, db)
 	ctx := context.Background()
 
-	flag := &models.Flag{ThreadID: h.thread.ID, UserID: "user1", Reason: "test", Status: models.FlagStatusOpen}
+	flag := &models.Flag{EntityType: "thread", EntityID: h.thread.ID, UserID: "user1", Reason: "test", Status: models.FlagStatusOpen}
 	require.NoError(t, repo.CreateFlag(ctx, flag))
 
 	found, err := repo.FindFlagByID(ctx, flag.ID)
@@ -476,7 +476,7 @@ func TestRepository_UpdateFlag(t *testing.T) {
 	h := seedHierarchy(t, db)
 	ctx := context.Background()
 
-	flag := &models.Flag{ThreadID: h.thread.ID, UserID: "user1", Reason: "test", Status: models.FlagStatusOpen}
+	flag := &models.Flag{EntityType: "thread", EntityID: h.thread.ID, UserID: "user1", Reason: "test", Status: models.FlagStatusOpen}
 	require.NoError(t, repo.CreateFlag(ctx, flag))
 
 	flag.Status = models.FlagStatusResolved

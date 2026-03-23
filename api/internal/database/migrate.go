@@ -59,6 +59,10 @@ func Migrate(db *gorm.DB) error {
 	if err := migrateVotesSchema(db); err != nil {
 		return fmt.Errorf("votes schema migration: %w", err)
 	}
+	// Migrate flags table schema from thread_id to entity_type + entity_id.
+	if err := migrateFlagsSchema(db); err != nil {
+		return fmt.Errorf("flags schema migration: %w", err)
+	}
 
 	if err := db.AutoMigrate(allModels()...); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
@@ -118,6 +122,44 @@ func migrateVotesSchema(db *gorm.DB) error {
 	for _, sql := range sqls {
 		if err := db.Exec(sql).Error; err != nil {
 			return fmt.Errorf("executing votes migration SQL: %w", err)
+		}
+	}
+	return nil
+}
+
+// migrateFlagsSchema handles the schema change from the legacy thread_id column
+// to the generalised entity_type + entity_id columns on the flags table.
+func migrateFlagsSchema(db *gorm.DB) error {
+	var count int64
+	row := db.Raw("SELECT COUNT(*) FROM pragma_table_xinfo('flags') WHERE name = 'thread_id'").Row()
+	if err := row.Scan(&count); err != nil {
+		return nil // Table doesn't exist yet.
+	}
+	if count == 0 {
+		return nil // Already using new schema.
+	}
+	sqls := []string{
+		`CREATE TABLE flags_new (
+			id TEXT PRIMARY KEY,
+			created_at DATETIME,
+			updated_at DATETIME,
+			deleted_at DATETIME,
+			entity_type TEXT NOT NULL,
+			entity_id TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'open',
+			resolved_by TEXT
+		)`,
+		`INSERT INTO flags_new (id, created_at, updated_at, deleted_at, entity_type, entity_id, user_id, reason, status, resolved_by)
+		 SELECT id, created_at, updated_at, deleted_at, 'thread', thread_id, user_id, reason, status, resolved_by
+		 FROM flags WHERE thread_id IS NOT NULL`,
+		`DROP TABLE flags`,
+		`ALTER TABLE flags_new RENAME TO flags`,
+	}
+	for _, sql := range sqls {
+		if err := db.Exec(sql).Error; err != nil {
+			return fmt.Errorf("executing flags migration SQL: %w", err)
 		}
 	}
 	return nil
