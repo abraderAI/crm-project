@@ -133,6 +133,61 @@ func TestService_IsFeatureEnabled(t *testing.T) {
 	assert.False(t, enabled)
 }
 
+func TestService_IsFeatureEnabled_FromSettings(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewService(db)
+	ctx := context.Background()
+
+	// Seed system settings (which includes feature_flags key).
+	require.NoError(t, svc.SeedSettings(ctx))
+
+	// community_voting is true in the default feature_flags setting.
+	enabled, err := svc.IsFeatureEnabled(ctx, "community_voting")
+	require.NoError(t, err)
+	assert.True(t, enabled)
+
+	// maintenance_mode is false in the default feature_flags setting.
+	enabled, err = svc.IsFeatureEnabled(ctx, "maintenance_mode")
+	require.NoError(t, err)
+	assert.False(t, enabled)
+
+	// Unknown key returns false.
+	enabled, err = svc.IsFeatureEnabled(ctx, "unknown_flag")
+	require.NoError(t, err)
+	assert.False(t, enabled)
+}
+
+func TestService_SeedFeatureFlags_DBError_OnCheck(t *testing.T) {
+	h, svc, db := setupTestHandlerWithPolicy(t)
+	_ = h
+	ctx := context.Background()
+
+	// Seed once successfully so flags exist.
+	require.NoError(t, svc.SeedFeatureFlags(ctx))
+
+	// Close DB — next seed fails when checking if flags already exist.
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+
+	err = svc.SeedFeatureFlags(ctx)
+	assert.Error(t, err)
+}
+
+func TestService_SeedFeatureFlags_DBError_OnCreate(t *testing.T) {
+	h, svc, db := setupTestHandlerWithPolicy(t)
+	_ = h
+	ctx := context.Background()
+
+	// Close DB before seeding — Create call will fail.
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+
+	err = svc.SeedFeatureFlags(ctx)
+	assert.Error(t, err)
+}
+
 func TestHandler_ListFeatureFlags(t *testing.T) {
 	h, svc, _ := setupTestHandlerWithPolicy(t)
 	require.NoError(t, svc.SeedFeatureFlags(context.Background()))

@@ -105,6 +105,36 @@ func TestService_CreateFlag_ThreadNotFound(t *testing.T) {
 	assert.Equal(t, "thread not found", err.Error())
 }
 
+func TestService_CreateFlag_Message(t *testing.T) {
+	db := testDB(t)
+	svc := NewService(NewRepository(db))
+	h := seedHierarchy(t, db)
+	ctx := context.Background()
+
+	// Add a message to flag.
+	msg := &models.Message{
+		ThreadID: h.thread.ID, Body: "bad content", AuthorID: "author1",
+		Type: models.MessageTypeComment, Metadata: "{}",
+	}
+	require.NoError(t, db.Create(msg).Error)
+
+	// Flag the message directly.
+	flag, err := svc.CreateFlag(ctx, "user1", FlagInput{MessageID: msg.ID, Reason: "inappropriate"})
+	require.NoError(t, err)
+	assert.Equal(t, "message", flag.EntityType)
+	assert.Equal(t, msg.ID, flag.EntityID)
+}
+
+func TestService_CreateFlag_BothIDsProvided(t *testing.T) {
+	db := testDB(t)
+	svc := NewService(NewRepository(db))
+	ctx := context.Background()
+
+	_, err := svc.CreateFlag(ctx, "user1", FlagInput{ThreadID: "t1", MessageID: "m1", Reason: "test"})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "mutually exclusive")
+}
+
 func TestService_ListOrgFlags(t *testing.T) {
 	db := testDB(t)
 	repo := NewRepository(db)

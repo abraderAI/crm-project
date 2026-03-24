@@ -9,8 +9,6 @@ import (
 
 	"github.com/abraderAI/crm-project/api/internal/admin"
 	"github.com/abraderAI/crm-project/api/internal/audit"
-	"github.com/abraderAI/crm-project/api/internal/entitystate"
-	"github.com/abraderAI/crm-project/api/internal/entitywatch"
 	"github.com/abraderAI/crm-project/api/internal/auth"
 	"github.com/abraderAI/crm-project/api/internal/billing"
 	"github.com/abraderAI/crm-project/api/internal/board"
@@ -19,6 +17,8 @@ import (
 	emailpkg "github.com/abraderAI/crm-project/api/internal/channel/email"
 	voicelk "github.com/abraderAI/crm-project/api/internal/channel/voice"
 	"github.com/abraderAI/crm-project/api/internal/conversion"
+	"github.com/abraderAI/crm-project/api/internal/entitystate"
+	"github.com/abraderAI/crm-project/api/internal/entitywatch"
 	"github.com/abraderAI/crm-project/api/internal/event"
 	"github.com/abraderAI/crm-project/api/internal/gdpr"
 	"github.com/abraderAI/crm-project/api/internal/globalspace"
@@ -66,9 +66,9 @@ func (a *globalSpaceStoreAdapter) SetMetadata(ctx context.Context, slug, merged 
 type serverHandlers struct {
 	entityStateHandler *entitystate.Handler
 	entityWatchHandler *entitywatch.Handler
-	jwtValidator        *auth.JWTValidator
-	apiKeyService       *auth.APIKeyService
-	apiKeyHandler       *auth.APIKeyHandler
+	jwtValidator       *auth.JWTValidator
+	apiKeyService      *auth.APIKeyService
+	apiKeyHandler      *auth.APIKeyHandler
 	// Metadata sub-resource handlers for each SOSBTM level.
 	orgMetaHandler         *pkgmeta.Handler
 	spaceMetaHandler       *pkgmeta.Handler
@@ -76,43 +76,43 @@ type serverHandlers struct {
 	threadMetaHandler      *pkgmeta.Handler
 	msgMetaHandler         *pkgmeta.Handler
 	globalSpaceMetaHandler *pkgmeta.Handler
-	wsHub              *ws.Hub
-	wsHandler          *ws.Handler
-	healthHandler      *health.Handler
-	notifHandler       *notification.Handler
-	orgHandler         *org.Handler
-	spaceHandler       *space.Handler
-	boardHandler       *board.Handler
-	threadHandler      *thread.Handler
-	msgHandler         *message.Handler
-	memberHandler      *membership.Handler
-	billingHandler     *billing.Handler
-	voteHandler        *vote.Handler
-	modHandler         *moderation.Handler
-	voiceHandler       *voice.Handler
-	gdprHandler        *gdpr.Handler
-	searchHandler      *search.Handler
-	uploadHandler      *upload.Handler // may be nil
-	webhookHandler     *webhook.Handler
-	auditHandler       *audit.Handler
-	adminService       *admin.Service
-	adminHandler       *admin.Handler
-	revisionHandler    *revision.Handler
-	pipelineHandler    *pipeline.Handler
-	llmHandler         *llm.Handler
-	provisionHandler   *provision.Handler
-	reportHandler      *reporting.Handler
-	tierHandler        *tier.Handler
-	conversionHandler  *conversion.Handler
-	chatHandler        *chat.Handler
-	channelHandler     *channel.Handler
-	emailInboxHandler  *channel.EmailInboxHandler
-	inboxWatcher       *emailpkg.InboxWatcher
-	voiceLKWebhook     *voicelk.WebhookHandler
-	voiceLKBridge      *voicelk.BridgeHandler
-	voiceLKPhone       *voicelk.PhoneHandler
-	globalSpaceHandler *globalspace.Handler
-	supportHandler     *support.Handler
+	wsHub                  *ws.Hub
+	wsHandler              *ws.Handler
+	healthHandler          *health.Handler
+	notifHandler           *notification.Handler
+	orgHandler             *org.Handler
+	spaceHandler           *space.Handler
+	boardHandler           *board.Handler
+	threadHandler          *thread.Handler
+	msgHandler             *message.Handler
+	memberHandler          *membership.Handler
+	billingHandler         *billing.Handler
+	voteHandler            *vote.Handler
+	modHandler             *moderation.Handler
+	voiceHandler           *voice.Handler
+	gdprHandler            *gdpr.Handler
+	searchHandler          *search.Handler
+	uploadHandler          *upload.Handler // may be nil
+	webhookHandler         *webhook.Handler
+	auditHandler           *audit.Handler
+	adminService           *admin.Service
+	adminHandler           *admin.Handler
+	revisionHandler        *revision.Handler
+	pipelineHandler        *pipeline.Handler
+	llmHandler             *llm.Handler
+	provisionHandler       *provision.Handler
+	reportHandler          *reporting.Handler
+	tierHandler            *tier.Handler
+	conversionHandler      *conversion.Handler
+	chatHandler            *chat.Handler
+	channelHandler         *channel.Handler
+	emailInboxHandler      *channel.EmailInboxHandler
+	inboxWatcher           *emailpkg.InboxWatcher
+	voiceLKWebhook         *voicelk.WebhookHandler
+	voiceLKBridge          *voicelk.BridgeHandler
+	voiceLKPhone           *voicelk.PhoneHandler
+	globalSpaceHandler     *globalspace.Handler
+	supportHandler         *support.Handler
 }
 
 // newHandlers initialises all domain services and HTTP handlers from cfg,
@@ -336,52 +336,52 @@ func newHandlers(cfg Config) serverHandlers {
 	chatHandler := chat.NewHandler(chatService, chatJWTSecret)
 
 	return serverHandlers{
-		jwtValidator:        jwtValidator,
-		apiKeyService:       apiKeyService,
-		apiKeyHandler:       apiKeyHandler,
-		orgMetaHandler:      orgMetaHandler,
-		spaceMetaHandler:    spaceMetaHandler,
-		boardMetaHandler:    boardMetaHandler,
-		threadMetaHandler:   threadMetaHandler,
-		msgMetaHandler:      msgMetaHandler,
-		wsHub:              wsHub,
-		wsHandler:          wsHandler,
-		healthHandler:      healthHandler,
-		notifHandler:       notifHandler,
-		orgHandler:         orgHandler,
-		spaceHandler:       spaceHandler,
-		boardHandler:       boardHandler,
-		threadHandler:      threadHandler,
-		msgHandler:         msgHandler,
-		memberHandler:      memberHandler,
-		billingHandler:     billingHandler,
-		voteHandler:        voteHandler,
-		modHandler:         modHandler,
-		voiceHandler:       voiceHandler,
-		gdprHandler:        gdprHandler,
-		searchHandler:      searchHandler,
-		uploadHandler:      uploadHandler,
-		webhookHandler:     webhookHandler,
-		auditHandler:       auditHandler,
-		adminService:       adminService,
-		adminHandler:       adminHandler,
-		revisionHandler:    revisionHandler,
-		pipelineHandler:    pipelineHandler,
-		llmHandler:         llmHandler,
-		provisionHandler:   provisionHandler,
-		reportHandler:      reportHandler,
-		tierHandler:        tierHandler,
-		conversionHandler:  conversionHandler,
-		chatHandler:        chatHandler,
-		channelHandler:     channelHandler,
-		emailInboxHandler:  emailInboxHandler,
-		inboxWatcher:       inboxWatcher,
-		voiceLKWebhook:     voiceLKWebhook,
-		voiceLKBridge:      voiceLKBridge,
-		voiceLKPhone:       voiceLKPhone,
-		entityStateHandler:      entityStateHandler,
-		entityWatchHandler:      entityWatchHandler,
-		globalSpaceHandler:      globalSpaceHandler,
+		jwtValidator:           jwtValidator,
+		apiKeyService:          apiKeyService,
+		apiKeyHandler:          apiKeyHandler,
+		orgMetaHandler:         orgMetaHandler,
+		spaceMetaHandler:       spaceMetaHandler,
+		boardMetaHandler:       boardMetaHandler,
+		threadMetaHandler:      threadMetaHandler,
+		msgMetaHandler:         msgMetaHandler,
+		wsHub:                  wsHub,
+		wsHandler:              wsHandler,
+		healthHandler:          healthHandler,
+		notifHandler:           notifHandler,
+		orgHandler:             orgHandler,
+		spaceHandler:           spaceHandler,
+		boardHandler:           boardHandler,
+		threadHandler:          threadHandler,
+		msgHandler:             msgHandler,
+		memberHandler:          memberHandler,
+		billingHandler:         billingHandler,
+		voteHandler:            voteHandler,
+		modHandler:             modHandler,
+		voiceHandler:           voiceHandler,
+		gdprHandler:            gdprHandler,
+		searchHandler:          searchHandler,
+		uploadHandler:          uploadHandler,
+		webhookHandler:         webhookHandler,
+		auditHandler:           auditHandler,
+		adminService:           adminService,
+		adminHandler:           adminHandler,
+		revisionHandler:        revisionHandler,
+		pipelineHandler:        pipelineHandler,
+		llmHandler:             llmHandler,
+		provisionHandler:       provisionHandler,
+		reportHandler:          reportHandler,
+		tierHandler:            tierHandler,
+		conversionHandler:      conversionHandler,
+		chatHandler:            chatHandler,
+		channelHandler:         channelHandler,
+		emailInboxHandler:      emailInboxHandler,
+		inboxWatcher:           inboxWatcher,
+		voiceLKWebhook:         voiceLKWebhook,
+		voiceLKBridge:          voiceLKBridge,
+		voiceLKPhone:           voiceLKPhone,
+		entityStateHandler:     entityStateHandler,
+		entityWatchHandler:     entityWatchHandler,
+		globalSpaceHandler:     globalSpaceHandler,
 		globalSpaceMetaHandler: globalSpaceMetaHandler,
 		supportHandler:         supportHandler,
 	}

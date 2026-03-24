@@ -224,6 +224,74 @@ func TestMigrate_FTS5MessagesSearch(t *testing.T) {
 	assert.Equal(t, int64(1), count)
 }
 
+// TestMigrateVotesSchema_OldSchema tests the migration from the legacy thread_id schema.
+func TestMigrateVotesSchema_OldSchema(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "votes_old.db")
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+
+	// Create votes table with old thread_id schema.
+	require.NoError(t, db.Exec(`CREATE TABLE votes (
+		id TEXT PRIMARY KEY,
+		created_at DATETIME,
+		updated_at DATETIME,
+		deleted_at DATETIME,
+		thread_id TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		weight INTEGER DEFAULT 1,
+		UNIQUE(thread_id, user_id)
+	)`).Error)
+	// Insert a legacy row.
+	require.NoError(t, db.Exec(`INSERT INTO votes (id, thread_id, user_id, weight, created_at, updated_at)
+		VALUES ('v1', 'thread-1', 'user-1', 1, datetime('now'), datetime('now'))`).Error)
+
+	require.NoError(t, migrateVotesSchema(db))
+
+	// New schema: entity_type + entity_id should exist.
+	var count int64
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM pragma_table_xinfo('votes') WHERE name = 'entity_type'").Row().Scan(&count))
+	assert.Equal(t, int64(1), count, "entity_type column should exist after migration")
+
+	// Old row should be backfilled.
+	var voteCount int64
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM votes WHERE entity_type = 'thread' AND entity_id = 'thread-1'").Row().Scan(&voteCount))
+	assert.Equal(t, int64(1), voteCount)
+}
+
+// TestMigrateFlagsSchema_OldSchema tests the migration from the legacy thread_id schema.
+func TestMigrateFlagsSchema_OldSchema(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "flags_old.db")
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+
+	// Create flags table with old thread_id schema (matching original column set).
+	require.NoError(t, db.Exec(`CREATE TABLE flags (
+		id TEXT PRIMARY KEY,
+		created_at DATETIME,
+		updated_at DATETIME,
+		deleted_at DATETIME,
+		thread_id TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'open',
+		resolved_by TEXT
+	)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO flags (id, thread_id, user_id, reason, status, created_at, updated_at)
+		VALUES ('f1', 'thread-1', 'user-1', 'spam', 'open', datetime('now'), datetime('now'))`).Error)
+
+	require.NoError(t, migrateFlagsSchema(db))
+
+	var count int64
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM pragma_table_xinfo('flags') WHERE name = 'entity_type'").Row().Scan(&count))
+	assert.Equal(t, int64(1), count, "entity_type column should exist after migration")
+
+	var flagCount int64
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM flags WHERE entity_type = 'thread' AND entity_id = 'thread-1'").Row().Scan(&flagCount))
+	assert.Equal(t, int64(1), flagCount)
+}
+
 func TestMigrate_Idempotent(t *testing.T) {
 	db := testMigratedDB(t)
 	// Running migrate again should not fail.

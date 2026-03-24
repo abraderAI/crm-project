@@ -166,6 +166,20 @@ func TestHandler_Update(t *testing.T) {
 		r.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 	})
+
+	t.Run("update metadata", func(t *testing.T) {
+		// Metadata is a *string field — pass string-encoded JSON.
+		body := `{"metadata":"{\"tag\":\"urgent\"}"}`
+		req := httptest.NewRequest(http.MethodPatch, "/threads/"+threadID+"/messages/"+msg.ID, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = withUser(req, "user1")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusOK, w.Code)
+		var resp map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Contains(t, resp["metadata"].(string), "tag")
+	})
 }
 
 func TestHandler_Delete(t *testing.T) {

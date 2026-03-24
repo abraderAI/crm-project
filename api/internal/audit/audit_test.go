@@ -97,6 +97,75 @@ func TestService_List_Filters(t *testing.T) {
 	assert.Len(t, logs, 1)
 }
 
+func TestService_List_EntityIDFilter(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewService(db)
+
+	entries := []models.AuditLog{
+		{UserID: "u1", Action: models.AuditActionCreate, EntityType: "org", EntityID: "o1"},
+		{UserID: "u1", Action: models.AuditActionUpdate, EntityType: "org", EntityID: "o2"},
+	}
+	for _, e := range entries {
+		require.NoError(t, svc.LogSync(context.Background(), e))
+	}
+
+	logs, _, err := svc.List(context.Background(), ListParams{
+		Params:   pagination.Params{Limit: 50},
+		EntityID: "o1",
+	})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	assert.Equal(t, "o1", logs[0].EntityID)
+}
+
+func TestService_List_CursorContinuation(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewService(db)
+
+	for i := 0; i < 5; i++ {
+		require.NoError(t, svc.LogSync(context.Background(), models.AuditLog{
+			UserID: "u1", Action: models.AuditActionCreate, EntityType: "org", EntityID: "o",
+		}))
+	}
+
+	// First page.
+	page1, pi, err := svc.List(context.Background(), ListParams{Params: pagination.Params{Limit: 2}})
+	require.NoError(t, err)
+	require.Len(t, page1, 2)
+	require.True(t, pi.HasMore)
+
+	// Continue with cursor.
+	page2, _, err := svc.List(context.Background(), ListParams{
+		Params: pagination.Params{Limit: 10, Cursor: pi.NextCursor},
+	})
+	require.NoError(t, err)
+	assert.Len(t, page2, 3)
+	// No overlap.
+	assert.NotEqual(t, page1[0].ID, page2[0].ID)
+}
+
+func TestCreateAuditEntry_WithBeforeState(t *testing.T) {
+	db := setupTestDB(t)
+	svc := NewService(db)
+
+	// Call with both before and after states.
+	CreateAuditEntry(context.Background(), svc, models.AuditActionUpdate, "org", "org-2",
+		map[string]string{"name": "Old Name"},
+		map[string]string{"name": "New Name"},
+	)
+
+	time.Sleep(200 * time.Millisecond)
+
+	logs, _, err := svc.List(context.Background(), ListParams{
+		Params:   pagination.Params{Limit: 50},
+		EntityID: "org-2",
+	})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	assert.Contains(t, logs[0].BeforeState, "Old Name")
+	assert.Contains(t, logs[0].AfterState, "New Name")
+}
+
 func TestService_List_Pagination(t *testing.T) {
 	db := setupTestDB(t)
 	svc := NewService(db)

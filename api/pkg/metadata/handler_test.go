@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -180,4 +181,45 @@ func TestHandler_Patch_EmptyID(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.Patch(rr, httptest.NewRequest("PATCH", "/", bytes.NewBufferString(`{}`)))
 	assert.Equal(t, http.StatusBadRequest, rr.Code)
+}
+
+// errStore is a Store that always returns an internal error.
+type errStore struct{}
+
+func (e *errStore) LoadMetadata(_ context.Context, _ string) (string, error) {
+	return "", fmt.Errorf("db connection lost")
+}
+func (e *errStore) SetMetadata(_ context.Context, _, _ string) error {
+	return fmt.Errorf("db connection lost")
+}
+
+func TestHandler_Get_InternalError(t *testing.T) {
+	h := metadata.NewHandler(&errStore{}, func(r *http.Request) string { return "entity-1" })
+	rr := httptest.NewRecorder()
+	h.Get(rr, httptest.NewRequest("GET", "/", nil))
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
+}
+
+func TestHandler_Patch_InternalError_OnLoad(t *testing.T) {
+	h := metadata.NewHandler(&errStore{}, func(r *http.Request) string { return "entity-1" })
+	rr := httptest.NewRecorder()
+	h.Patch(rr, httptest.NewRequest("PATCH", "/", bytes.NewBufferString(`{"k":1}`)))
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
+}
+
+// setErrStore loads OK but errors on SetMetadata.
+type setErrStore struct{ base string }
+
+func (s *setErrStore) LoadMetadata(_ context.Context, _ string) (string, error) {
+	return s.base, nil
+}
+func (s *setErrStore) SetMetadata(_ context.Context, _, _ string) error {
+	return fmt.Errorf("write failed")
+}
+
+func TestHandler_Patch_InternalError_OnSet(t *testing.T) {
+	h := metadata.NewHandler(&setErrStore{base: `{}`}, func(r *http.Request) string { return "entity-1" })
+	rr := httptest.NewRecorder()
+	h.Patch(rr, httptest.NewRequest("PATCH", "/", bytes.NewBufferString(`{"k":1}`)))
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
 }

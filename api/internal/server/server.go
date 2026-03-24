@@ -193,25 +193,25 @@ func NewRouter(cfg Config) http.Handler {
 				ar.Post("/platform-admins", h.adminHandler.AddPlatformAdmin)
 				ar.Delete("/platform-admins/{user_id}", h.adminHandler.RemovePlatformAdmin)
 
-					// Phase B: Configuration & Monitoring.
-					// Canonical system metadata endpoints.
-					ar.Get("/metadata", h.adminHandler.GetMetadata)
-					ar.Patch("/metadata", h.adminHandler.PatchMetadata)
-					// Deprecated: use /admin/metadata instead.
-					ar.Get("/settings", h.adminHandler.GetSettings)
-					ar.Patch("/settings", h.adminHandler.PatchSettings)
-					// Admin-level global-space entity metadata.
-					ar.Get("/spaces/{space}/metadata", h.globalSpaceMetaHandler.Get)
-					ar.Patch("/spaces/{space}/metadata", h.globalSpaceMetaHandler.Patch)
+				// Phase B: Configuration & Monitoring.
+				// Canonical system metadata endpoints.
+				ar.Get("/metadata", h.adminHandler.GetMetadata)
+				ar.Patch("/metadata", h.adminHandler.PatchMetadata)
+				// Deprecated: use /admin/metadata instead.
+				ar.Get("/settings", h.adminHandler.GetSettings)
+				ar.Patch("/settings", h.adminHandler.PatchSettings)
+				// Admin-level global-space entity metadata.
+				ar.Get("/spaces/{space}/metadata", h.globalSpaceMetaHandler.Get)
+				ar.Patch("/spaces/{space}/metadata", h.globalSpaceMetaHandler.Patch)
 
 				ar.Get("/rbac-policy", h.adminHandler.GetRBACPolicy)
 				ar.Patch("/rbac-policy", h.adminHandler.PatchRBACPolicy)
 				ar.Post("/rbac-policy/preview", h.adminHandler.PreviewRBACPolicy)
 
-					// NOTE: /admin/feature-flags removed — feature flags are in PATCH /admin/metadata
-					// under the "feature_flags" key: {"feature_flags":{"maintenance_mode":true}}.
-					ar.Get("/feature-flags", h.adminHandler.ListFeatureFlags)
-					ar.Patch("/feature-flags/{key}", h.adminHandler.PatchFeatureFlag)
+				// NOTE: /admin/feature-flags removed — feature flags are in PATCH /admin/metadata
+				// under the "feature_flags" key: {"feature_flags":{"maintenance_mode":true}}.
+				ar.Get("/feature-flags", h.adminHandler.ListFeatureFlags)
+				ar.Patch("/feature-flags/{key}", h.adminHandler.PatchFeatureFlag)
 
 				ar.Get("/stats", h.adminHandler.GetStats)
 
@@ -311,13 +311,13 @@ func NewRouter(cfg Config) http.Handler {
 					m.Delete("/{userID}", h.memberHandler.RemoveSpaceMember)
 				})
 
-					// Board routes.
-					sp.Route("/{space}/boards", func(bd chi.Router) {
-						bd.Post("/", h.boardHandler.Create)
-						bd.Get("/", h.boardHandler.List)
-						bd.Get("/{board}", h.boardHandler.Get)
-						bd.Patch("/{board}", h.boardHandler.Update)
-						bd.Delete("/{board}", h.boardHandler.Delete)
+				// Board routes.
+				sp.Route("/{space}/boards", func(bd chi.Router) {
+					bd.Post("/", h.boardHandler.Create)
+					bd.Get("/", h.boardHandler.List)
+					bd.Get("/{board}", h.boardHandler.Get)
+					bd.Patch("/{board}", h.boardHandler.Update)
+					bd.Delete("/{board}", h.boardHandler.Delete)
 					bd.Post("/{board}/lock", h.boardHandler.Lock)
 					bd.Post("/{board}/unlock", h.boardHandler.Unlock)
 					// Board metadata sub-resource (UUID required for {board}).
@@ -341,57 +341,57 @@ func NewRouter(cfg Config) http.Handler {
 						m.Delete("/{userID}", h.memberHandler.RemoveBoardMember)
 					})
 
-						// Thread routes.
-						bd.Route("/{board}/threads", func(th chi.Router) {
-							th.Post("/", h.threadHandler.Create)
-							th.Get("/", h.threadHandler.List)
-							th.Get("/{thread}", h.threadHandler.Get)
-							th.Patch("/{thread}", h.threadHandler.Update)
-							th.Delete("/{thread}", h.threadHandler.Delete)
-							th.Post("/{thread}/pin", h.threadHandler.Pin)
-							th.Post("/{thread}/unpin", h.threadHandler.Unpin)
-							th.Post("/{thread}/lock", h.threadHandler.Lock)
-							th.Post("/{thread}/unlock", h.threadHandler.Unlock)
-							th.Post("/{thread}/vote", h.voteHandler.Toggle)
-							th.Post("/{thread}/move", h.modHandler.MoveThread)
-							th.Post("/{thread}/merge", h.modHandler.MergeThread)
-							th.Post("/{thread}/hide", h.modHandler.HideThread)
-							th.Post("/{thread}/unhide", h.modHandler.UnhideThread)
-							// Thread metadata sub-resource (UUID required for {thread}).
-							th.Get("/{thread}/metadata", h.threadMetaHandler.Get)
-							th.Patch("/{thread}/metadata", h.threadMetaHandler.Patch)
+					// Thread routes.
+					bd.Route("/{board}/threads", func(th chi.Router) {
+						th.Post("/", h.threadHandler.Create)
+						th.Get("/", h.threadHandler.List)
+						th.Get("/{thread}", h.threadHandler.Get)
+						th.Patch("/{thread}", h.threadHandler.Update)
+						th.Delete("/{thread}", h.threadHandler.Delete)
+						th.Post("/{thread}/pin", h.threadHandler.Pin)
+						th.Post("/{thread}/unpin", h.threadHandler.Unpin)
+						th.Post("/{thread}/lock", h.threadHandler.Lock)
+						th.Post("/{thread}/unlock", h.threadHandler.Unlock)
+						th.Post("/{thread}/vote", h.voteHandler.Toggle)
+						th.Post("/{thread}/move", h.modHandler.MoveThread)
+						th.Post("/{thread}/merge", h.modHandler.MergeThread)
+						th.Post("/{thread}/hide", h.modHandler.HideThread)
+						th.Post("/{thread}/unhide", h.modHandler.UnhideThread)
+						// Thread metadata sub-resource (UUID required for {thread}).
+						th.Get("/{thread}/metadata", h.threadMetaHandler.Get)
+						th.Patch("/{thread}/metadata", h.threadMetaHandler.Patch)
 
-							// CRM pipeline routes.
-							th.Post("/{thread}/stage", h.pipelineHandler.TransitionStage)
-							th.Post("/{thread}/enrich", h.llmHandler.Enrich)
-							// Thread watches.
-							th.Post("/{thread}/watch", h.entityWatchHandler.WatchEntityFunc("thread", "thread"))
-							th.Delete("/{thread}/watch", h.entityWatchHandler.UnwatchEntityFunc("thread", "thread"))
-							th.Post("/{thread}/provision", h.provisionHandler.Provision)
+						// CRM pipeline routes.
+						th.Post("/{thread}/stage", h.pipelineHandler.TransitionStage)
+						th.Post("/{thread}/enrich", h.llmHandler.Enrich)
+						// Thread watches.
+						th.Post("/{thread}/watch", h.entityWatchHandler.WatchEntityFunc("thread", "thread"))
+						th.Delete("/{thread}/watch", h.entityWatchHandler.UnwatchEntityFunc("thread", "thread"))
+						th.Post("/{thread}/provision", h.provisionHandler.Provision)
 
-							// Message routes.
-							th.Route("/{thread}/messages", func(sg chi.Router) {
-								sg.Post("/", h.msgHandler.Create)
-								sg.Get("/", h.msgHandler.List)
-								sg.Get("/{message}", h.msgHandler.Get)
-								sg.Patch("/{message}", h.msgHandler.Update)
-								sg.Delete("/{message}", h.msgHandler.Delete)
-								// Message metadata sub-resource (UUID required for {message}).
-								sg.Get("/{message}/metadata", h.msgMetaHandler.Get)
-								sg.Patch("/{message}/metadata", h.msgMetaHandler.Patch)
-								// Message vote.
-								sg.Post("/{message}/vote", h.voteHandler.ToggleForEntityType("message", "message"))
-								// Message entity states.
-								sg.Get("/{message}/states", h.entityStateHandler.GetStatesFunc("message", "message"))
-								sg.Post("/{message}/hide", h.entityStateHandler.SetStateFunc("message", "message", "hidden", true))
-								sg.Post("/{message}/unhide", h.entityStateHandler.SetStateFunc("message", "message", "hidden", false))
-								// Message attachments.
-								if h.uploadHandler != nil {
-									sg.Get("/{message}/attachments", h.uploadHandler.ListForEntity("message", "message"))
-									sg.Post("/{message}/attachments", h.uploadHandler.Create)
-								}
-							})
+						// Message routes.
+						th.Route("/{thread}/messages", func(sg chi.Router) {
+							sg.Post("/", h.msgHandler.Create)
+							sg.Get("/", h.msgHandler.List)
+							sg.Get("/{message}", h.msgHandler.Get)
+							sg.Patch("/{message}", h.msgHandler.Update)
+							sg.Delete("/{message}", h.msgHandler.Delete)
+							// Message metadata sub-resource (UUID required for {message}).
+							sg.Get("/{message}/metadata", h.msgMetaHandler.Get)
+							sg.Patch("/{message}/metadata", h.msgMetaHandler.Patch)
+							// Message vote.
+							sg.Post("/{message}/vote", h.voteHandler.ToggleForEntityType("message", "message"))
+							// Message entity states.
+							sg.Get("/{message}/states", h.entityStateHandler.GetStatesFunc("message", "message"))
+							sg.Post("/{message}/hide", h.entityStateHandler.SetStateFunc("message", "message", "hidden", true))
+							sg.Post("/{message}/unhide", h.entityStateHandler.SetStateFunc("message", "message", "hidden", false))
+							// Message attachments.
+							if h.uploadHandler != nil {
+								sg.Get("/{message}/attachments", h.uploadHandler.ListForEntity("message", "message"))
+								sg.Post("/{message}/attachments", h.uploadHandler.Create)
+							}
 						})
+					})
 				})
 			})
 

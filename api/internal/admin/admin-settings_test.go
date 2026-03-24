@@ -284,6 +284,67 @@ func TestHandler_PatchSettings_ServiceError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w2.Code)
 }
 
+func TestHandler_GetMetadata(t *testing.T) {
+	h, _, _ := setupTestHandlerWithPolicy(t)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/v1/admin/metadata", nil)
+	h.GetMetadata(w, r)
+	assert.Equal(t, http.StatusOK, w.Code)
+	// Response must be wrapped in {"metadata":{...}}.
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	_, ok := body["metadata"]
+	assert.True(t, ok, "response must contain 'metadata' key")
+}
+
+func TestHandler_PatchMetadata(t *testing.T) {
+	h, _, _ := setupTestHandlerWithPolicy(t)
+
+	body := `{"file_upload_limits":{"max_size":1048576}}`
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPatch, "/v1/admin/metadata", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(adminCtx())
+	h.PatchMetadata(w, r)
+	assert.Equal(t, http.StatusOK, w.Code)
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	_, ok := resp["metadata"]
+	assert.True(t, ok, "response must contain 'metadata' key")
+}
+
+func TestHandler_PatchMetadata_InvalidBody(t *testing.T) {
+	h, _, _ := setupTestHandlerWithPolicy(t)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPatch, "/v1/admin/metadata", strings.NewReader("invalid"))
+	h.PatchMetadata(w, r)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_PatchMetadata_EmptyPatch(t *testing.T) {
+	h, _, _ := setupTestHandlerWithPolicy(t)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPatch, "/v1/admin/metadata", strings.NewReader("{}"))
+	r.Header.Set("Content-Type", "application/json")
+	h.PatchMetadata(w, r)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_GetMetadata_DBError(t *testing.T) {
+	h, _, db := setupTestHandlerWithPolicy(t)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/v1/admin/metadata", nil)
+	h.GetMetadata(w, r)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
 func TestHandler_PatchSettings_NoAuthContext(t *testing.T) {
 	h, _, _ := setupTestHandlerWithPolicy(t)
 

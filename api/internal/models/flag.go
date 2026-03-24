@@ -23,7 +23,7 @@ func (f FlagStatus) IsValid() bool {
 type Flag struct {
 	BaseModel
 	// EntityType identifies the flagged entity ("thread" or "message").
-	EntityType string     `gorm:"type:text;not null;index" json:"entity_type"`
+	EntityType string `gorm:"type:text;not null;index" json:"entity_type"`
 	// EntityID is the UUID of the flagged entity.
 	EntityID   string     `gorm:"type:text;not null;index" json:"entity_id"`
 	UserID     string     `gorm:"type:text;not null;index" json:"user_id"`
