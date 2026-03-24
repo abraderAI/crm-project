@@ -823,6 +823,136 @@ func TestLead_PromoteToRegistered(t *testing.T) {
 
 // --- Fuzzing ---
 
+// --- ChannelType ---
+
+func TestValidChannelTypes(t *testing.T) {
+	types := models.ValidChannelTypes()
+	assert.Len(t, types, 3)
+	assert.Contains(t, types, models.ChannelTypeEmail)
+	assert.Contains(t, types, models.ChannelTypeVoice)
+	assert.Contains(t, types, models.ChannelTypeChat)
+}
+
+func TestChannelType_IsValid(t *testing.T) {
+	for _, ct := range models.ValidChannelTypes() {
+		assert.True(t, ct.IsValid())
+	}
+	assert.False(t, models.ChannelType("sms").IsValid())
+	assert.False(t, models.ChannelType("").IsValid())
+}
+
+// --- DLQStatus ---
+
+func TestValidDLQStatuses(t *testing.T) {
+	statuses := models.ValidDLQStatuses()
+	assert.Len(t, statuses, 4)
+	assert.Contains(t, statuses, models.DLQStatusFailed)
+	assert.Contains(t, statuses, models.DLQStatusRetrying)
+	assert.Contains(t, statuses, models.DLQStatusResolved)
+	assert.Contains(t, statuses, models.DLQStatusDismissed)
+}
+
+func TestDLQStatus_IsValid(t *testing.T) {
+	for _, s := range models.ValidDLQStatuses() {
+		assert.True(t, s.IsValid())
+	}
+	assert.False(t, models.DLQStatus("unknown").IsValid())
+	assert.False(t, models.DLQStatus("").IsValid())
+}
+
+// --- EntityState ---
+
+func TestValidEntityStates(t *testing.T) {
+	states := models.ValidEntityStates()
+	assert.Contains(t, states, "pinned")
+	assert.Contains(t, states, "locked")
+	assert.Contains(t, states, "hidden")
+}
+
+// --- FlagStatus ---
+
+func TestFlagStatus_IsValid(t *testing.T) {
+	assert.True(t, models.FlagStatusOpen.IsValid())
+	assert.True(t, models.FlagStatusResolved.IsValid())
+	assert.True(t, models.FlagStatusDismissed.IsValid())
+	assert.False(t, models.FlagStatus("pending").IsValid())
+	assert.False(t, models.FlagStatus("").IsValid())
+}
+
+// --- RoutingAction ---
+
+func TestValidRoutingActions(t *testing.T) {
+	actions := models.ValidRoutingActions()
+	assert.Contains(t, actions, models.RoutingActionSupportTicket)
+	assert.Contains(t, actions, models.RoutingActionSalesLead)
+	assert.Contains(t, actions, models.RoutingActionGeneral)
+}
+
+func TestRoutingAction_IsValid(t *testing.T) {
+	for _, a := range models.ValidRoutingActions() {
+		assert.True(t, a.IsValid())
+	}
+	assert.False(t, models.RoutingAction("spam").IsValid())
+	assert.False(t, models.RoutingAction("").IsValid())
+}
+
+// --- AdminExport.BeforeCreate ---
+
+func TestAdminExport_BeforeCreate_GeneratesID(t *testing.T) {
+	e := &models.AdminExport{}
+	err := e.BeforeCreate(nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, e.ID)
+	_, parseErr := uuid.Parse(e.ID)
+	assert.NoError(t, parseErr)
+}
+
+func TestAdminExport_BeforeCreate_PreservesID(t *testing.T) {
+	existing := "01234567-89ab-7def-8000-000000000002"
+	e := &models.AdminExport{ID: existing}
+	err := e.BeforeCreate(nil)
+	require.NoError(t, err)
+	assert.Equal(t, existing, e.ID)
+}
+
+// --- LLMUsageLog.BeforeCreate ---
+
+func TestLLMUsageLog_BeforeCreate_GeneratesID(t *testing.T) {
+	l := &models.LLMUsageLog{}
+	err := l.BeforeCreate(nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, l.ID)
+	_, parseErr := uuid.Parse(l.ID)
+	assert.NoError(t, parseErr)
+}
+
+func TestLLMUsageLog_BeforeCreate_PreservesID(t *testing.T) {
+	existing := "01234567-89ab-7def-8000-000000000003"
+	l := &models.LLMUsageLog{ID: existing}
+	err := l.BeforeCreate(nil)
+	require.NoError(t, err)
+	assert.Equal(t, existing, l.ID)
+}
+
+// --- LoginEvent.BeforeCreate ---
+
+func TestLoginEvent_BeforeCreate_GeneratesID(t *testing.T) {
+	e := &models.LoginEvent{}
+	err := e.BeforeCreate(nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, e.ID)
+	_, parseErr := uuid.Parse(e.ID)
+	assert.NoError(t, parseErr)
+}
+
+func TestLoginEvent_BeforeCreate_PreservesID(t *testing.T) {
+	existing := "01234567-89ab-7def-8000-000000000004"
+	e := &models.LoginEvent{ID: existing}
+	err := e.BeforeCreate(nil)
+	require.NoError(t, err)
+	assert.Equal(t, existing, e.ID)
+}
+
 func FuzzMetadataJSON(f *testing.F) {
 	// Seed corpus with various JSON patterns.
 	seeds := []string{
