@@ -8,13 +8,18 @@
  * - ## User Stories
  * - ## Acceptance Criteria
  * - ## Pre-PR Review Log
- * and exactly one `- **Status:** \`<status>\`` line with a known status.
+ * and exactly one well-formed `- **Status:** \`<status>\`` line with a known status.
+ * A brief counts when it is in the change set or intentionally referenced: an
+ * `(XB-NNN)` group or `XB-NNN:` prefix in the PR title / a commit subject, or an
+ * `X-Brief: XB-NNN` / `Refs: XB-NNN` trailer line in the PR body / a commit body.
  *
  * Source classification (any match => source):
  * - repo-specific `xbrief.sourcePrefixes` / `xbrief.sourceExactFiles` from
  *   scripts/gates/gates.config.json (strict schema, fail closed when missing/malformed);
  * - built-in prefixes `scripts/gates/` (gate engines + config) and `.github/workflows/`;
- * - any file with a code extension anywhere in the repo (backstop for new dirs).
+ * - any file with a code extension anywhere in the repo (backstop for new dirs), and
+ *   infrastructure/build definitions (Dockerfile, compose files, Makefile, Taskfile,
+ *   justfile, Procfile, fly.toml, Terraform/HCL).
  *
  * Fail-closed git handling: the root must be the git top-level, the base ref must
  * resolve, every git call must succeed, renames count as delete + add, and an empty
@@ -37,12 +42,30 @@ const XBRIEF_REF_RE = /\bXB-\d{3,}\b/g;
 const BUILTIN_SOURCE_PREFIXES = ["scripts/gates/", ".github/workflows/"];
 const SOURCE_EXT_RE =
   /\.(?:[cm]?[jt]sx?|go|py|rs|java|kt|kts|rb|php|cs|swift|c|h|cc|cpp|hpp|sh|bash|zsh|ps1|vue|svelte|astro|sql|proto|graphql)$/i;
-const SOURCE_BASENAME_RE = /^Dockerfile(?:\..+)?$/;
+// Infrastructure and build definitions count as source wherever they live (SLizard round 2):
+// container images and compose stacks, make/task/just runners, process and deploy manifests,
+// and Terraform/HCL.
+const SOURCE_BASENAME_RE =
+  /^(?:(?:Dockerfile|Containerfile)(?:\..+)?|(?:docker-)?compose(?:\.[\w-]+)*\.ya?ml|(?:GNU)?[Mm]akefile|[^/]+\.mk|Taskfile(?:\.[\w-]+)?\.ya?ml|[Jj]ustfile|\.justfile|Procfile(?:\..+)?|fly(?:\.[\w-]+)?\.toml|[^/]+\.(?:tf|tfvars|hcl))$/;
 
 const REQUIRED_SECTIONS = ["User Stories", "Acceptance Criteria", "Pre-PR Review Log"];
 const KNOWN_STATUSES = new Set(["draft", "in-progress", "ready-for-pr", "merged", "superseded"]);
 const INACTIVE_STATUSES = new Set(["merged", "superseded"]);
-const STATUS_LINE_RE = /^\s*-\s*\*\*Status:\*\*\s*`?([a-zA-Z0-9_-]+)`?/i;
+const MALFORMED_STATUS = "\u0000malformed";
+// A status declaration is any `- **Status:**` list line; its value must be exactly one
+// backticked (or bare) token with nothing else on the line, or it is malformed.
+const STATUS_DECL_RE = /^\s*[-*]\s*\*\*Status:\*\*(.*)$/i;
+const STATUS_VALUE_RE = /^\s*(`?)([a-z0-9][a-z0-9_-]*)\1\s*$/i;
+
+// Intentional x-brief references in PR / commit text (SLizard round 2: a passing mention
+// such as "unrelated to XB-001" in a commit body no longer counts):
+// - a subject/title containing a parenthesized ID group, e.g. "fix: thing (XB-012)";
+// - a subject/title starting with an ID prefix, e.g. "XB-012: thing";
+// - a trailer line in a body, e.g. "X-Brief: XB-012" or "Refs: XB-012, XB-013".
+const XB_ID_LIST = String.raw`XB-\d{3,}(?:\s*[,/&]\s*XB-\d{3,})*`;
+const REF_GROUP_RE = new RegExp(String.raw`\((${XB_ID_LIST})\)`, "g");
+const REF_PREFIX_RE = new RegExp(String.raw`^\s*\[?(${XB_ID_LIST})\]?\s*:`);
+const REF_TRAILER_RE = new RegExp(String.raw`^\s*(?:X-Brief|Brief|Refs?)\s*:\s*(${XB_ID_LIST})\s*\.?\s*$`, "i");
 
 /**
  * True if a repo-relative path counts as source code requiring an x-brief.
@@ -127,10 +150,33 @@ export function extractXbriefStatuses(content) {
       continue;
     }
     if (fence) continue;
-    const m = STATUS_LINE_RE.exec(line);
-    if (m) statuses.push(m[1].toLowerCase());
+    const decl = STATUS_DECL_RE.exec(line);
+    if (!decl) continue;
+    const value = STATUS_VALUE_RE.exec(decl[1]);
+    statuses.push(value ? value[2].toLowerCase() : MALFORMED_STATUS);
   }
   return statuses;
+}
+
+/**
+ * Extract intentional XB-NNN references from a title/subject line and a body.
+ * @param {string} subject PR title or commit subject
+ * @param {string} body PR body or commit body
+ * @returns {string[]}
+ */
+export function extractIntentionalXbriefRefs(subject, body) {
+  const lists = [];
+  const firstLine = (subject || "").split(/\r?\n/)[0];
+  for (const m of firstLine.matchAll(REF_GROUP_RE)) lists.push(m[1]);
+  const prefix = REF_PREFIX_RE.exec(firstLine);
+  if (prefix) lists.push(prefix[1]);
+  for (const line of (body || "").split(/\r?\n/)) {
+    const trailer = REF_TRAILER_RE.exec(line);
+    if (trailer) lists.push(trailer[1]);
+  }
+  const ids = new Set();
+  for (const list of lists) for (const m of list.matchAll(XBRIEF_REF_RE)) ids.add(m[0]);
+  return [...ids];
 }
 
 /**
@@ -237,7 +283,13 @@ export function validateXbriefContent(relPath, content) {
     findings.push({
       file: relPath,
       rule: "xbrief-ambiguous-status",
-      message: `Status declared ${statuses.length} times (${statuses.join(", ")}) — keep exactly one`,
+      message: `Status declared ${statuses.length} times (${statuses.map((x) => (x === MALFORMED_STATUS ? "<malformed>" : x)).join(", ")}) — keep exactly one`,
+    });
+  } else if (statuses[0] === MALFORMED_STATUS) {
+    findings.push({
+      file: relPath,
+      rule: "xbrief-malformed-status",
+      message: "Status line must be exactly '- **Status:** `<status>`' with nothing else on the line",
     });
   } else if (!KNOWN_STATUSES.has(statuses[0])) {
     findings.push({
@@ -331,12 +383,22 @@ function getGitChangedFiles(rootDir, baseRef) {
   return { files: [...files] };
 }
 
-function getGitCommitText(rootDir, baseRef) {
+/**
+ * Commit subjects and bodies on the branch (`base..HEAD`). On a git error this returns no
+ * commits, which can only remove reference candidates (never add one).
+ * @returns {Array<{ subject: string, body: string }>}
+ */
+function getGitCommits(rootDir, baseRef) {
+  let out;
   try {
-    return git(rootDir, ["log", "--format=%s%n%b", `${baseRef}..HEAD`]);
+    out = git(rootDir, ["log", "-z", "--format=%s%x1f%b", `${baseRef}..HEAD`]);
   } catch {
-    return "";
+    return [];
   }
+  return splitNul(out).map((rec) => {
+    const [subject, body = ""] = rec.split("\x1f");
+    return { subject: subject.trim(), body };
+  });
 }
 
 /**
@@ -387,14 +449,15 @@ export function runXbriefGate(rootDir, options = {}) {
     candidateBriefs.add(f);
   }
 
-  // Also resolve explicit XB-NNN references from PR title, PR body, or commit messages.
-  const refText = [
-    options.prTitle || "",
-    options.prBody || "",
-    resolvedBaseRef ? getGitCommitText(rootDir, resolvedBaseRef) : "",
-  ].join("\n");
-  for (const match of new Set(Array.from(refText.matchAll(XBRIEF_REF_RE), (m) => m[0]))) {
-    for (const resolved of index.get(match) ?? []) candidateBriefs.add(resolved);
+  // Also resolve intentional XB-NNN references (title/subject group or prefix, body trailer)
+  // from the PR title/body and the branch's commit messages. Passing mentions do not count.
+  const refIds = new Set(extractIntentionalXbriefRefs(options.prTitle || "", options.prBody || ""));
+  const commits = resolvedBaseRef ? getGitCommits(rootDir, resolvedBaseRef) : [];
+  for (const { subject, body } of commits) {
+    for (const id of extractIntentionalXbriefRefs(subject, body)) refIds.add(id);
+  }
+  for (const id of refIds) {
+    for (const resolved of index.get(id) ?? []) candidateBriefs.add(resolved);
   }
 
   if (candidateBriefs.size === 0) {

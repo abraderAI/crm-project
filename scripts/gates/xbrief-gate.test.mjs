@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import {
   extractXbriefStatus,
+  extractIntentionalXbriefRefs,
   extractXbriefStatuses,
   isSourceCodePath,
   runXbriefGate,
@@ -84,6 +85,30 @@ describe("xbrief-gate", () => {
     assert.equal(isSourceCodePath("voice-agent/main.py", CONFIG), true);
     assert.equal(isSourceCodePath("newsvc/handler.rs", CONFIG), true);
     assert.equal(isSourceCodePath("docker/Dockerfile.prod", CONFIG), true);
+    // Infrastructure / build definitions are source wherever they live (SLizard round 2).
+    for (const infra of [
+      "docker-compose.yml",
+      "deploy/docker-compose.prod.yaml",
+      "compose.yaml",
+      "compose.override.yml",
+      "Makefile",
+      "tools/GNUmakefile",
+      "mk/rules.mk",
+      "Containerfile",
+      "svc/Taskfile.yml",
+      "justfile",
+      "Procfile",
+      "fly.toml",
+      "fly.staging.toml",
+      "infra/main.tf",
+      "infra/prod.tfvars",
+      "infra/backend.hcl",
+    ]) {
+      assert.equal(isSourceCodePath(infra, CONFIG), true, infra);
+    }
+    for (const notInfra of ["docs/compose-guide.md", "docker/README.md", "makefile-notes.txt", "config/app.toml", "data/compose.json"]) {
+      assert.equal(isSourceCodePath(notInfra, CONFIG), false, notInfra);
+    }
     // Docs and assets are not source.
     assert.equal(isSourceCodePath("docs/README.md", CONFIG), false);
     assert.equal(isSourceCodePath("README.md", CONFIG), false);
@@ -151,14 +176,14 @@ describe("xbrief-gate", () => {
 
       const byTitle = run(tmp, {
         changedFiles: ["api/internal/a.go"],
-        prTitle: "feat(gates): implement XB-001",
+        prTitle: "feat(gates): implement brief (XB-001)",
       });
       assert.equal(byTitle.ok, true);
       assert.deepEqual(byTitle.briefFiles, [briefRel]);
 
       const byBody = run(tmp, {
         changedFiles: ["api/internal/a.go"],
-        prBody: "Implements XB-001",
+        prBody: "Implements the brief.\n\nX-Brief: XB-001",
       });
       assert.equal(byBody.ok, true);
       assert.deepEqual(byBody.briefFiles, [briefRel]);
@@ -170,7 +195,7 @@ describe("xbrief-gate", () => {
       git(["commit", "-q", "-m", "docs: add brief"]);
       git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
       git(["add", "web/src/a.ts"]);
-      git(["commit", "-q", "-m", "feat: implement XB-001 feature"]);
+      git(["commit", "-q", "-m", "feat: implement feature (XB-001)"]);
 
       const fromCommitDefaultBase = run(tmp);
       assert.equal(fromCommitDefaultBase.ok, true);
@@ -232,6 +257,48 @@ describe("xbrief-gate", () => {
     );
   });
 
+  it("counts only intentional PR/commit references, never passing mentions (SLizard round 2: unvalidated commit-message refs)", () => {
+    // Positive: subject/title group or prefix, body trailers.
+    assert.deepEqual(extractIntentionalXbriefRefs("fix: thing (XB-012)", ""), ["XB-012"]);
+    assert.deepEqual(extractIntentionalXbriefRefs("feat: a (XB-012, XB-013)", ""), ["XB-012", "XB-013"]);
+    assert.deepEqual(extractIntentionalXbriefRefs("XB-012: thing", ""), ["XB-012"]);
+    assert.deepEqual(extractIntentionalXbriefRefs("", "Body text.\n\nX-Brief: XB-012\nRefs: XB-013"), ["XB-012", "XB-013"]);
+    // Negative: passing mentions in a subject or body, and trailers with trailing prose.
+    assert.deepEqual(extractIntentionalXbriefRefs("fix: unrelated to XB-012", ""), []);
+    assert.deepEqual(extractIntentionalXbriefRefs("", "Unrelated to XB-012.\nSee XB-013 for context"), []);
+    assert.deepEqual(extractIntentionalXbriefRefs("", "Refs: XB-012 was the old plan"), []);
+    // Only the title/subject line is searched for groups.
+    assert.deepEqual(extractIntentionalXbriefRefs("fix: thing\n(XB-012)", ""), []);
+
+    const { tmp, git } = initTempGitRepo();
+    try {
+      const briefRel = "docs/x-briefs/XB-001-example.md";
+      fs.mkdirSync(path.join(tmp, "docs/x-briefs"), { recursive: true });
+      fs.writeFileSync(path.join(tmp, briefRel), VALID_BRIEF);
+      git(["add", briefRel]);
+      git(["commit", "-q", "-m", "docs: add brief (XB-001)"]);
+      git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+      // A commit that only mentions the active brief in passing no longer satisfies the gate.
+      fs.mkdirSync(path.join(tmp, "web/src"), { recursive: true });
+      fs.writeFileSync(path.join(tmp, "web/src/a.ts"), "export const x = 1;\n");
+      git(["add", "web/src/a.ts"]);
+      git(["commit", "-q", "-m", "feat: unrelated change", "-m", "Not part of XB-001."]);
+      const mention = run(tmp);
+      assert.equal(mention.ok, false);
+      assert.deepEqual(mention.findings.map((f) => f.rule), ["xbrief-required"]);
+      assert.equal(run(tmp, { prBody: "Touches the same area as XB-001" }).ok, false);
+
+      // A trailer in a later commit body is intentional and counts.
+      fs.writeFileSync(path.join(tmp, "web/src/b.ts"), "export const y = 2;\n");
+      git(["add", "web/src/b.ts"]);
+      git(["commit", "-q", "-m", "feat: follow-up", "-m", "X-Brief: XB-001"]);
+      assert.deepEqual(run(tmp).briefFiles, [briefRel]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("enforces active brief status while allowing references to an older merged brief alongside an active one (P1-3)", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gate-xb-status-"));
     try {
@@ -250,7 +317,7 @@ describe("xbrief-gate", () => {
       // Referencing ONLY an already-merged brief MUST fail closed
       const onlyMerged = run(tmp, {
         changedFiles: ["web/src/a.ts"],
-        prBody: "Follow-up to XB-001",
+        prBody: "Refs: XB-001",
       });
       assert.equal(onlyMerged.ok, false);
       assert.equal(onlyMerged.findings[0].rule, "xbrief-inactive-status");
@@ -258,7 +325,7 @@ describe("xbrief-gate", () => {
       // Mentioning merged XB-001 alongside active XB-002 MUST pass
       const withActive = run(tmp, {
         changedFiles: ["web/src/a.ts"],
-        prBody: "Follows up on XB-001; implements XB-002",
+        prBody: "Refs: XB-001, XB-002",
       });
       assert.equal(withActive.ok, true);
       assert.deepEqual(withActive.briefFiles, ["docs/x-briefs/XB-002-new.md"]);
@@ -328,6 +395,40 @@ describe("xbrief-gate", () => {
       validateXbriefContent("docs/x-briefs/XB-001-a.md", unknown).map((f) => f.rule),
       ["xbrief-unknown-status"],
     );
+    // Malformed status lines (extra text, unbalanced backticks, empty) fail (SLizard round 2).
+    for (const bad of [
+      "- **Status:** `merged` but actually still draft",
+      "- **Status:** `ready-for-pr` (updated today)",
+      "- **Status:** `draft",
+      "- **Status:**",
+      "- **Status:** in progress",
+    ]) {
+      const malformed = VALID_BRIEF.replace("- **Status:** `in-progress`", bad);
+      assert.deepEqual(
+        validateXbriefContent("docs/x-briefs/XB-001-a.md", malformed).map((f) => f.rule),
+        ["xbrief-malformed-status"],
+        bad,
+      );
+      assert.equal(extractXbriefStatus(malformed) === "merged", false, bad);
+    }
+    // Well-formed variants still parse.
+    for (const [good, want] of [
+      ["- **Status:** `merged`  ", "merged"],
+      ["- **Status:** draft", "draft"],
+      ["* **Status:** `ready-for-pr`", "ready-for-pr"],
+    ]) {
+      const ok = VALID_BRIEF.replace("- **Status:** `in-progress`", good);
+      assert.deepEqual(validateXbriefContent("docs/x-briefs/XB-001-a.md", ok), [], good);
+      assert.equal(extractXbriefStatus(ok), want);
+    }
+    // A malformed line next to a valid one is ambiguous, never silently ignored.
+    assert.deepEqual(
+      validateXbriefContent(
+        "docs/x-briefs/XB-001-a.md",
+        VALID_BRIEF.replace("- **Status:** `in-progress`", "- **Status:** `in-progress`\n- **Status:** `merged` maybe"),
+      ).map((f) => f.rule),
+      ["xbrief-ambiguous-status"],
+    );
     // A status line inside a fenced example does not count.
     const fenced = `${VALID_BRIEF}\n\n\`\`\`md\n- **Status:** \`merged\`\n\`\`\`\n`;
     assert.deepEqual(validateXbriefContent("docs/x-briefs/XB-001-a.md", fenced), []);
@@ -337,7 +438,7 @@ describe("xbrief-gate", () => {
     try {
       fs.mkdirSync(path.join(tmp, "docs/x-briefs"), { recursive: true });
       fs.writeFileSync(path.join(tmp, "docs/x-briefs/XB-001-a.md"), conflicting);
-      const res = run(tmp, { changedFiles: ["web/a.ts"], prBody: "XB-001" });
+      const res = run(tmp, { changedFiles: ["web/a.ts"], prBody: "X-Brief: XB-001" });
       assert.equal(res.ok, false);
       assert.deepEqual(res.findings.map((f) => f.rule), ["xbrief-ambiguous-status"]);
     } finally {
@@ -351,7 +452,7 @@ describe("xbrief-gate", () => {
       fs.mkdirSync(path.join(tmp, "docs/x-briefs"), { recursive: true });
       fs.writeFileSync(path.join(tmp, "docs/x-briefs/XB-001-alpha.md"), VALID_BRIEF);
       fs.writeFileSync(path.join(tmp, "docs/x-briefs/XB-0010-other.md"), VALID_BRIEF);
-      const unique = run(tmp, { changedFiles: ["web/a.ts"], prBody: "XB-001" });
+      const unique = run(tmp, { changedFiles: ["web/a.ts"], prBody: "X-Brief: XB-001" });
       assert.equal(unique.ok, true);
       assert.deepEqual(unique.briefFiles, ["docs/x-briefs/XB-001-alpha.md"]);
 
@@ -360,7 +461,7 @@ describe("xbrief-gate", () => {
         VALID_BRIEF.replace("`in-progress`", "`merged`"),
       );
       for (const opts of [
-        { changedFiles: ["web/a.ts"], prBody: "XB-001" },
+        { changedFiles: ["web/a.ts"], prBody: "X-Brief: XB-001" },
         { changedFiles: ["web/a.ts", "docs/x-briefs/XB-001-alpha.md"] },
       ]) {
         const dup = run(tmp, opts);

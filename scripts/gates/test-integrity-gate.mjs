@@ -27,7 +27,9 @@
  *    (`it("x", { skip: ... })`, `{ todo }`, `{ only }`) and `t.skip()` / `t.todo()`
  *    are blocked too. A Playwright skip whose condition is always true
  *    (`Boolean(process.env.X) || true`) is unconditional, and only the condition
- *    argument (never the message) is checked for an env/browser guard.
+ *    argument (never the message) is checked for an env/browser guard. The guard
+ *    must be able to evaluate to false: a specific `process.env.X` (never the bare
+ *    `process.env` object) or a `browserName` comparison (never bare `browserName`).
  * 4. Swallowed CI exit codes in .github/workflows/*.yml and Taskfile.yml:
  *    - `continue-on-error: true` without `# allow-continue-on-error: <reason>`
  *    - `|| true`, `; true`, `|| :`, `; :`, `|| exit 0`, `; exit 0` without
@@ -97,8 +99,20 @@ const JS_ALWAYS_FORBIDDEN_PATTERNS = [
 ];
 
 const PLAYWRIGHT_TEST_SKIP_OPEN_RE = /\btest\s*\.\s*skip\s*\(/g;
-const PLAYWRIGHT_CONDITIONAL_ENV_RE =
-  /\b(?:skipReason|clerkSignInSkipReason|process\.env|browserName|isMobile|headless)\b/;
+// An env/browser guard must be able to evaluate to false (SLizard round 2): a specific
+// environment variable (`process.env.X`, `process.env["X"]`), not the always-defined
+// `process.env` object; `browserName` only inside a comparison or `.includes(...)`, since a
+// bare `browserName` is always a non-empty string; or a boolean fixture / skip-reason value.
+const PLAYWRIGHT_CONDITIONAL_ENV_RE = new RegExp(
+  [
+    String.raw`\b(?:skipReason|clerkSignInSkipReason|isMobile|headless)\b`,
+    String.raw`\bprocess\s*\.\s*env\s*(?:\?\.|\.)\s*[A-Za-z_$][\w$]*`,
+    String.raw`\bprocess\s*\.\s*env\s*(?:\?\.)?\s*\[`,
+    String.raw`\bbrowserName\s*[!=]==?`,
+    String.raw`[!=]==?\s*browserName\b`,
+    String.raw`\.\s*includes\s*\(\s*browserName\s*\)`,
+  ].join("|"),
+);
 const SKIP_OK_COMMENT_RE = /(?:\/\/|\/\*)\s*skip-ok:\s*\S+/i;
 
 const GO_FUNC_RE = /^func\s+(Fuzz|Test|Benchmark)[A-Za-z0-9_]*\s*\(/;
@@ -237,7 +251,7 @@ function stripSlashCommentsLines(content, opts = {}) {
  * @param {number} openParenIdx
  * @returns {string}
  */
-function extractCallArgs(codeLines, startLineIdx, openParenIdx) {
+export function extractCallArgs(codeLines, startLineIdx, openParenIdx) {
   let depth = 0;
   let quote = null;
   let buf = "";
@@ -254,7 +268,9 @@ function extractCallArgs(codeLines, startLineIdx, openParenIdx) {
       const ch = line[col];
       if (quote) {
         if (depth > 0) buf += ch;
-        if (ch === "\\" && quote !== "`" && col + 1 < line.length) {
+        // A backslash escapes the next character in every JS string kind, including
+        // template literals (`\``), so an escaped quote never closes the string.
+        if (ch === "\\" && col + 1 < line.length) {
           col += 1;
           if (depth > 0) buf += line[col];
         } else if (ch === quote) {

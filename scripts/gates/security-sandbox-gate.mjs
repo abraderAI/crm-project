@@ -19,6 +19,10 @@
  *    - Blocks every quoted unsafe-eval CSP keyword, wherever its directive or
  *      builder context is (before, after, or in another file), unless annotated
  *      with `csp-ok: <reason>` on the same or preceding line.
+ * Unit-test paths may mention a PEM header, but a header followed by a real key body
+ * is flagged there too unless annotated `pem-ok: <reason>` (synthetic test key).
+ * Explicit `--files` targets must stay inside the repository root (also after
+ * symlink resolution); anything outside is a finding and is never read.
  * Repo-specific skip/generated directories come from scripts/gates/gates.config.json
  * (strict schema, fail closed when missing or malformed). Symlinks inside the repo
  * are scanned; dangling or root-escaping symlinks are findings.
@@ -116,6 +120,7 @@ const SANDBOX_WINDOW_LINES = 12;
 const SANDBOX_OK_RE = /(?:\/\/|\/\*|#|<!--)\s*sandbox-ok:\s*\S+/i;
 
 const CSP_UNSAFE_EVAL_RE = new RegExp(`['"\`]${["unsafe", "eval"].join("-")}['"\`]`, "i");
+const PEM_OK_RE = /(?:\/\/|\/\*|#|<!--)\s*pem-ok:\s*\S+/i;
 const CSP_OK_RE = /(?:\/\/|\/\*|#|<!--)\s*csp-ok:\s*\S+/i;
 
 function isLockfile(normRel) {
@@ -335,8 +340,14 @@ export function scanFileSecurity(relPath, content, opts = {}) {
         // Key/cert/env/credential/config files: any PEM private key header is a leak.
         pemMessage = "Committed private key PEM block detected";
       } else if (isUnitTest) {
-        // Unit tests: synthetic SSH/TLS test keys are allowed (live tokens are still checked).
-        pemMessage = null;
+        // Unit tests: a bare header (e.g. an assertion on the marker text) is allowed, but a
+        // header followed by a real base64 body is a key whatever the path, unless the test
+        // explicitly declares it synthetic with `pem-ok: <reason>` on the same/preceding line.
+        // Prefer generating test keys at runtime (crypto.generateKeyPairSync).
+        pemMessage =
+          hasPemBodyFollowing(lines, i) && !annotatedAt(PEM_OK_RE, i)
+            ? "Committed private key PEM block detected in a test file (generate it at runtime or add 'pem-ok: <reason>' for a synthetic key)"
+            : null;
       } else if (isDoc) {
         // Docs: inline prose mentions are allowed; a header followed by a real body is a leak.
         pemMessage = hasPemBodyFollowing(lines, i)
@@ -401,6 +412,48 @@ function readTextOrNull(fullPath) {
 }
 
 /**
+ * Resolve an explicit `--files` target and confine it to the repository root: a path
+ * (relative or absolute) outside the root, or a symlink resolving outside it, is a
+ * fail-closed finding and is never read. A missing in-root path is left for the reader
+ * to report as `unreadable-file`.
+ * @param {string} rootDir
+ * @param {string} f
+ * @returns {{ fullPath: string, relPath: string, finding?: undefined } | { finding: {file: string, line: number, rule: string, message: string} }}
+ */
+function resolveExplicitTarget(rootDir, f) {
+  const rootAbs = path.resolve(rootDir);
+  const rootReal = fs.existsSync(rootAbs) ? fs.realpathSync(rootAbs) : rootAbs;
+  const fullPath = path.resolve(rootAbs, f);
+  const isWithin = (root, p) => {
+    const rel = path.relative(root, p);
+    return !(rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
+  };
+  const lexicalRoot = isWithin(rootAbs, fullPath) ? rootAbs : isWithin(rootReal, fullPath) ? rootReal : null;
+  if (lexicalRoot === null) {
+    return {
+      finding: {
+        file: f,
+        line: 1,
+        rule: "target-outside-root",
+        message: "Fail-closed: explicit target is outside the repository root and is never scanned",
+      },
+    };
+  }
+  const relPath = toRepoRel(lexicalRoot, fullPath);
+  if (fs.existsSync(fullPath) && !isWithin(rootReal, fs.realpathSync(fullPath))) {
+    return {
+      finding: {
+        file: relPath,
+        line: 1,
+        rule: "symlink-escape",
+        message: "Fail-closed: explicit target resolves outside the repository root and is never scanned",
+      },
+    };
+  }
+  return { fullPath, relPath };
+}
+
+/**
  * Run the secret & sandbox security gate across a repo root or explicit file list.
  * @param {string} rootDir
  * @param {{ files?: string[], config?: unknown }} [options]
@@ -416,10 +469,12 @@ export function runSecuritySandboxGate(rootDir, options = {}) {
   const explicit = Array.isArray(options.files) && options.files.length > 0;
   let targets;
   if (explicit) {
-    targets = options.files.map((f) => ({
-      fullPath: path.isAbsolute(f) ? f : path.join(rootDir, f),
-      relPath: toRepoRel(rootDir, f),
-    }));
+    targets = [];
+    for (const f of options.files) {
+      const resolved = resolveExplicitTarget(rootDir, f);
+      if (resolved.finding) findings.push(resolved.finding);
+      else targets.push(resolved);
+    }
   } else {
     const walked = walkRepoFiles(rootDir, { skipRelDirs: extraSkipDirs });
     findings.push(...walked.findings);

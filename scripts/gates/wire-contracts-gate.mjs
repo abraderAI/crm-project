@@ -338,55 +338,123 @@ export function validateGoldenContractDocument(relPath, rawJson) {
 }
 
 /**
+ * List the golden contract files under `relDir`, fail-closed. Shared engine part,
+ * identical in every repo's wire-contracts gate (SLizard round 2):
+ * - the contracts directory must stay inside the repository root, lexically and after
+ *   symlink resolution (`unsafe-contracts-dir`);
+ * - a `*.json` entry is never silently skipped: a regular file is listed, a symlink is
+ *   followed only when it resolves to a regular file inside the root, and anything else
+ *   (dangling or escaping link, directory, socket) is a finding;
+ * - no listable contract file at all is `empty-contracts-dir`.
+ * `fatal` results carry only findings; non-fatal results list files plus any entry findings.
+ * @param {string} rootDir
+ * @param {string} relDir
+ * @returns {{ fatal: boolean, files: Array<{ name: string, fullPath: string }>, findings: Array<{ file: string, rule: string, message: string }> }}
+ */
+export function listGoldenContractFiles(rootDir, relDir) {
+  const fatal = (findings) => ({ fatal: true, files: [], findings });
+  const finding = (file, rule, message) => ({ file, rule, message });
+  const within = (root, p) => {
+    const rel = path.relative(root, p);
+    return !(rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
+  };
+  const rootAbs = path.resolve(rootDir);
+  const fullDir = path.resolve(rootAbs, relDir);
+  if (!within(rootAbs, fullDir)) {
+    return fatal([
+      finding(relDir, "unsafe-contracts-dir", `Fail-closed: contracts directory '${relDir}' escapes the repository root`),
+    ]);
+  }
+  if (!fs.existsSync(fullDir)) {
+    return fatal([
+      finding(relDir, "missing-contracts-dir", `Fail-closed: golden contracts directory '${relDir}' does not exist`),
+    ]);
+  }
+  const rootReal = fs.realpathSync(rootAbs);
+  const dirReal = fs.realpathSync(fullDir);
+  if (!within(rootReal, dirReal)) {
+    return fatal([
+      finding(
+        relDir,
+        "unsafe-contracts-dir",
+        `Fail-closed: contracts directory '${relDir}' resolves outside the repository root`,
+      ),
+    ]);
+  }
+  if (!fs.statSync(dirReal).isDirectory()) {
+    return fatal([
+      finding(relDir, "missing-contracts-dir", `Fail-closed: golden contracts path '${relDir}' is not a directory`),
+    ]);
+  }
+
+  const files = [];
+  const findings = [];
+  const entries = fs
+    .readdirSync(fullDir, { withFileTypes: true })
+    .filter((e) => e.name.endsWith(".json"))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const entry of entries) {
+    const entryPath = path.join(fullDir, entry.name);
+    const entryRel = `${relDir}/${entry.name}`;
+    if (entry.isFile()) {
+      files.push({ name: entry.name, fullPath: entryPath });
+      continue;
+    }
+    if (!entry.isSymbolicLink()) {
+      findings.push(finding(entryRel, "not-a-file", "Fail-closed: contract entry is not a regular file"));
+      continue;
+    }
+    let targetReal;
+    try {
+      targetReal = fs.realpathSync(entryPath);
+    } catch {
+      findings.push(finding(entryRel, "broken-symlink", "Fail-closed: contract symlink does not resolve"));
+      continue;
+    }
+    if (!within(rootReal, targetReal)) {
+      findings.push(
+        finding(entryRel, "symlink-escape", "Fail-closed: contract symlink resolves outside the repository root"),
+      );
+      continue;
+    }
+    if (!fs.statSync(targetReal).isFile()) {
+      findings.push(finding(entryRel, "not-a-file", "Fail-closed: contract symlink does not point to a regular file"));
+      continue;
+    }
+    files.push({ name: entry.name, fullPath: entryPath });
+  }
+
+  if (files.length === 0) {
+    return fatal([
+      ...findings,
+      finding(relDir, "empty-contracts-dir", `Fail-closed: no .json golden contract files found in '${relDir}'`),
+    ]);
+  }
+  return { fatal: false, files, findings };
+}
+
+/**
  * Run the Shared Golden Wire Contracts gate over `contracts/golden/`.
  * @param {string} rootDir
  * @param {{ dir?: string }} [options]
  */
 export function runWireContractsGate(rootDir, options = {}) {
   const relDir = options.dir || "contracts/golden";
-  const fullDir = path.join(rootDir, relDir);
   const findings = [];
 
-  if (!fs.existsSync(fullDir)) {
-    return {
-      ok: false,
-      validatedCount: 0,
-      findings: [
-        {
-          file: relDir,
-          rule: "missing-contracts-dir",
-          message: `Fail-closed: golden contracts directory '${relDir}' does not exist`,
-        },
-      ],
-    };
+  const listing = listGoldenContractFiles(rootDir, relDir);
+  if (listing.fatal) {
+    return { ok: false, validatedCount: 0, checkedCount: 0, findings: listing.findings };
   }
-
-  const entries = fs
-    .readdirSync(fullDir, { withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(".json"))
-    .map((e) => e.name)
-    .sort();
-
-  if (entries.length === 0) {
-    return {
-      ok: false,
-      validatedCount: 0,
-      findings: [
-        {
-          file: relDir,
-          rule: "empty-contracts-dir",
-          message: `Fail-closed: no .json golden contract files found in '${relDir}'`,
-        },
-      ],
-    };
-  }
+  findings.push(...listing.findings);
 
   let validatedCount = 0;
-  for (const name of entries) {
+  let checkedCount = 0;
+  for (const { name, fullPath } of listing.files) {
     const relPath = `${relDir}/${name}`;
     let raw;
     try {
-      raw = fs.readFileSync(path.join(fullDir, name), "utf8");
+      raw = fs.readFileSync(fullPath, "utf8");
     } catch (err) {
       findings.push({
         file: relPath,
@@ -395,11 +463,14 @@ export function runWireContractsGate(rootDir, options = {}) {
       });
       continue;
     }
-    validatedCount += 1;
-    findings.push(...validateGoldenContractDocument(relPath, raw));
+    checkedCount += 1;
+    const documentFindings = validateGoldenContractDocument(relPath, raw);
+    findings.push(...documentFindings);
+    // Only a document with zero findings counts as validated.
+    if (documentFindings.length === 0) validatedCount += 1;
   }
 
-  return { ok: findings.length === 0, validatedCount, findings };
+  return { ok: findings.length === 0, validatedCount, checkedCount, findings };
 }
 
 function main(argv) {

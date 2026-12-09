@@ -134,16 +134,39 @@ describe("security-sandbox-gate", () => {
     assert.equal(findings[0].rule, "aws-access-key");
   });
 
-  it("flags PEM blocks with bodies in docs while allowing prose, placeholders, and unit test keys", () => {
+  it("flags PEM blocks with bodies in docs while allowing prose and placeholders", () => {
     const proseDoc = `The parser accepts both PKCS#1 (\`${PEM_RSA}\`) and PKCS#8 blocks.\n\n---\n`;
     assert.deepEqual(scanFileSecurity("docs/guide.md", proseDoc), []);
 
     const leakedDoc = ["```", PEM_RSA, PEM_BODY, PEM_RSA_END, "```"].join("\n");
     assert.deepEqual(rules(scanFileSecurity("docs/leaked.md", leakedDoc)), ["private-key-pem"]);
-    assert.deepEqual(scanFileSecurity("api/internal/auth/key_test.go", leakedDoc), []);
 
     const placeholderDoc = ["```", PEM_RSA, "x".repeat(40), PEM_RSA_END, "```"].join("\n");
     assert.deepEqual(scanFileSecurity("docs/example.md", placeholderDoc), []);
+  });
+
+  it("flags a real PEM key body in unit-test paths unless annotated pem-ok, and allows header-only mentions (SLizard round 2: PEM allowed wholesale in tests)", () => {
+    const keyInTest = ["const KEY = `", PEM_RSA, PEM_BODY, PEM_RSA_END, "`;"].join("\n");
+    for (const p of ["api/internal/auth/key_test.go", "web/src/lib/sign.test.ts", "tests/fixtures/key.js", "tests/test_sign.py"]) {
+      assert.deepEqual(rules(scanFileSecurity(p, keyInTest)), ["private-key-pem"], p);
+    }
+    const inlineEscaped = `const KEY = "${PEM_RSA}\\n${PEM_BODY}\\n${PEM_RSA_END}";`;
+    assert.deepEqual(rules(scanFileSecurity("web/src/lib/sign.test.ts", inlineEscaped)), ["private-key-pem"]);
+
+    // Negative: header-only assertions, placeholder bodies, and annotated synthetic keys.
+    const headerOnly = `expect(pem.startsWith("${PEM_RSA}")).toBe(true);`;
+    assert.deepEqual(scanFileSecurity("web/src/lib/sign.test.ts", headerOnly), []);
+    const placeholder = ["const KEY = `", PEM_RSA, "x".repeat(40), PEM_RSA_END, "`;"].join("\n");
+    assert.deepEqual(scanFileSecurity("web/src/lib/sign.test.ts", placeholder), []);
+    const annotated = ["// pem-ok: synthetic key generated for this test, never deployed", `const key = \`${PEM_RSA}`, PEM_BODY, `${PEM_RSA_END}\``].join("\n");
+    assert.deepEqual(scanFileSecurity("api/internal/auth/key_test.go", annotated), []);
+    // An annotation two lines above the header does not count.
+    assert.deepEqual(rules(scanFileSecurity("api/internal/auth/key_test.go", annotated.replace("\n", "\n\n"))), ["private-key-pem"]);
+    const annotatedSameLine = [`const KEY = \`${PEM_RSA}\` + // pem-ok: synthetic test key`, PEM_BODY, PEM_RSA_END].join("\n");
+    assert.deepEqual(scanFileSecurity("web/src/lib/sign.test.ts", annotatedSameLine), []);
+    // The annotation never exempts production source or key files.
+    assert.deepEqual(rules(scanFileSecurity("web/src/lib/sign.ts", annotatedSameLine)), ["private-key-pem"]);
+    assert.deepEqual(rules(scanFileSecurity("tests/fixtures/server.key", annotatedSameLine)), ["private-key-pem"]);
   });
 
   it("handles PEM boundaries: encrypted headers + blank line, decorated body lines, prefixed END markers, and new key types (SLizard: PEM boundary)", () => {
@@ -231,6 +254,30 @@ describe("security-sandbox-gate", () => {
     assert.deepEqual(scanFileSecurity("web/src/h.ts", farApart), []);
     assert.deepEqual(scanFileSecurity("web/src/h.test.ts", tokenList), []);
     assert.deepEqual(scanFileSecurity("docs/sandbox.md", tokenList), []);
+  });
+
+  it("pairs sandbox tokens only within the window and reports each pairing line once (SLizard round 2: stale partner index)", () => {
+    const filler = (n) => Array(n).fill("const filler = 0;");
+    // A same-origin token far behind does not pair with a later scripts token, and a later
+    // pair within the window is reported once, on the line that completes it.
+    const staleThenPair = [
+      `const a = "${SAME_ORIGIN}";`, // line 1
+      ...filler(15), // lines 2-16
+      `const b = "${SCRIPTS}";`, // line 17: partner at line 1 is outside the window
+      ...filler(3), // lines 18-20
+      `const c = "${SAME_ORIGIN}";`, // line 21: pairs with line 17
+    ].join("\n");
+    assert.deepEqual(
+      scanFileSecurity("web/src/pair.ts", staleThenPair).map((f) => [f.line, f.rule]),
+      [[21, "iframe-sandbox-escape"]],
+    );
+    // Both tokens on one line: exactly one finding.
+    const sameLine = `el.sandbox = "${SCRIPTS} ${SAME_ORIGIN}";`;
+    assert.equal(scanFileSecurity("web/src/pair2.ts", sameLine).length, 1);
+    // Window edge: 11 lines apart pairs, 12 lines apart does not.
+    const at = (gap) => [`const a = "${SCRIPTS}";`, ...filler(gap - 1), `const b = "${SAME_ORIGIN}";`].join("\n");
+    assert.equal(scanFileSecurity("web/src/edge.ts", at(11)).length, 1);
+    assert.equal(scanFileSecurity("web/src/edge.ts", at(12)).length, 0);
   });
 
   it("flags every quoted unsafe-eval keyword in source whatever its context position (SLizard: backward-only CSP context)", () => {
@@ -338,6 +385,32 @@ describe("security-sandbox-gate", () => {
         config: testConfig({ extraSkipDirs: ["data"], generatedDirs: ["dist-app"] }),
       });
       assert.deepEqual(tuned.findings.map((f) => [f.file, f.rule]), [["dist-app/bundle.js", "live-secret-key"]]);
+    });
+  });
+
+  it("refuses explicit targets outside the repository root, also via symlink, without reading them (SLizard round 2: absolute targets)", () => {
+    withTmp("gate-sec-out-", (outside) => {
+      fs.writeFileSync(path.join(outside, "leak.ts"), `const k = "${LIVE_STRIPE}";\n`);
+      withTmp("gate-sec-root-", (tmp) => {
+        fs.mkdirSync(path.join(tmp, "src"));
+        fs.writeFileSync(path.join(tmp, "src/ok.ts"), "export const ok = 1;\n");
+        fs.symlinkSync(path.join(outside, "leak.ts"), path.join(tmp, "src/link.ts"));
+        const run = (files) => runSecuritySandboxGate(tmp, { config: testConfig(), files });
+
+        const absOutside = run([path.join(outside, "leak.ts")]);
+        assert.deepEqual(rules(absOutside.findings), ["target-outside-root"]);
+        assert.equal(absOutside.scannedCount, 0);
+        assert.deepEqual(rules(run(["../" + path.basename(outside) + "/leak.ts"]).findings), ["target-outside-root"]);
+        assert.deepEqual(rules(run(["src/../../x.ts"]).findings), ["target-outside-root"]);
+        assert.deepEqual(rules(run(["src/link.ts"]).findings), ["symlink-escape"]);
+
+        // Negative: in-root relative, absolute (also via the real path), and ./-prefixed targets scan normally.
+        for (const files of [["src/ok.ts"], [path.join(tmp, "src/ok.ts")], [path.join(fs.realpathSync(tmp), "src/ok.ts")], ["./src/ok.ts"]]) {
+          const ok = run(files);
+          assert.deepEqual(ok.findings, [], String(files));
+          assert.equal(ok.scannedCount, 1);
+        }
+      });
     });
   });
 

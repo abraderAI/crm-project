@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  extractCallArgs,
   runTestIntegrityGate,
   scanCiConfigFile,
   scanGoTestFile,
@@ -25,7 +26,9 @@ const CONFIG = {
 /**
  * Build a JS fixture from marker lines so this self-test never contains a literal
  * skipped/focused test call (the gate scans this file like any other test file):
- * `~` becomes "." and `^` is removed, e.g. `it~skip(` -> it.skip( and `x^it(` -> xit(.
+ * `~` becomes "." and `^` is removed: `it~skip(` becomes the it-dot-skip call and `x^it(`
+ * the x-prefixed it call. (Comments here never spell those calls out either, so line-based
+ * reviewers do not read this file as adding disabled tests.)
  * @param {string[]} lines
  */
 const js = (lines) => lines.join("\n").replace(/~/g, ".").replace(/\^/g, "");
@@ -59,7 +62,7 @@ describe("test-integrity-gate", () => {
     assert.equal(findings.length, 6);
   });
 
-  it("catches inline block-comment prefixes, URLs with //, multiline test.skip, and chained modifiers (P0-6/P1-5)", () => {
+  it("catches inline block-comment prefixes, URLs with //, multiline Playwright skips, and chained modifiers (P0-6/P1-5)", () => {
     const tricky = js([
       '/* comment */ it~skip("hidden after block comment", () => {});',
       'const u = "https://example.com"; test~skip("after url", () => {});',
@@ -84,7 +87,7 @@ describe("test-integrity-gate", () => {
     const findings = scanJsTestFile("web/src/tricky.test.ts", tricky);
     assert.equal(findings.length, 12);
 
-    // Same-line valid conditional Playwright skip followed by unconditional test.skip MUST fail (P2-2)
+    // Same-line valid conditional Playwright skip followed by an unconditional skip MUST fail (P2-2)
     const sameLineBypass = js([
       'test~skip(skipReason !== null, "ok"); test~skip("hidden unconditional", () => {});',
     ]);
@@ -327,6 +330,47 @@ describe("test-integrity-gate", () => {
       'test~skip(true, "documented"); // skip-ok: blocked by upstream bug #123',
     ]);
     assert.deepEqual(scanJsTestFile("web/e2e/ok.spec.ts", ok), []);
+  });
+
+  it("requires an env/browser guard that can evaluate to false: a specific env var, a browserName comparison (SLizard round 2: env-text exemption)", () => {
+    // Always-true or env-free conditions that merely mention guard names are unconditional.
+    for (const cond of [
+      "typeof process.env === 'object'",
+      "Boolean(process.env)",
+      "Object.keys(process.env).length >= 0",
+      "!!browserName",
+      "browserName",
+      "Boolean(browserName)",
+    ]) {
+      const src = js([`test~skip(${cond}, "always skipped");`]);
+      assert.deepEqual(scanJsTestFile("web/e2e/env.spec.ts", src).map((f) => f.rule), ["js-test-skip-or-only"], cond);
+    }
+    // Specific env variables and browserName comparisons stay allowed.
+    for (const cond of [
+      "!process.env.RUN_LOGIN_TESTS",
+      "process.env?.CI === 'true'",
+      'process.env["E2E_BASE_URL"] === undefined',
+      "browserName !== 'chromium'",
+      "TARGET_BROWSER === browserName",
+      "['webkit', 'firefox'].includes(browserName)",
+      "isMobile",
+      "skipReason !== null",
+    ]) {
+      const src = js([`test~skip(${cond}, "guarded");`]);
+      assert.deepEqual(scanJsTestFile("web/e2e/env.spec.ts", src), [], cond);
+    }
+  });
+
+  it("extracts call arguments across escaped quotes in every string kind, including template literals", () => {
+    // An escaped backtick inside a template literal does not close it, so a `)` inside the
+    // template is not taken as the end of the call.
+    assert.equal(extractCallArgs(["f(a, `x \\` ) y`) + z"], 0, 1), "a, `x \\` ) y`");
+    assert.equal(extractCallArgs(['f(a, "x \\" ) y") + z'], 0, 1), 'a, "x \\" ) y"');
+    assert.equal(extractCallArgs(["f(a, 'x \\' ) y') + z"], 0, 1), "a, 'x \\' ) y'");
+    // Multiline template argument.
+    assert.equal(extractCallArgs(["f(cond, `line1", "line2 \\` )`)"], 0, 1), "cond, `line1 line2 \\` )`");
+    // Negative: a plain backslash before a non-quote and unescaped closers behave normally.
+    assert.equal(extractCallArgs(["f(a, `x\\n`) + g(b)"], 0, 1), "a, `x\\n`");
   });
 
   it("blocks node:test option skips and runtime context skips, allowing { skip: false } and unrelated skip keys", () => {

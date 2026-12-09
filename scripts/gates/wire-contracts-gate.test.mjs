@@ -277,3 +277,94 @@ describe("wire-contracts-gate", () => {
     }
   });
 });
+
+// Shared engine part (identical in every repo): listing, confinement, and counting.
+describe("wire-contracts-gate shared engine (SLizard round 2)", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const realDir = path.join(repoRoot, "contracts/golden");
+  const sample = fs
+    .readdirSync(realDir)
+    .filter((n) => n.endsWith(".json"))
+    .sort()[0];
+  // Repos that require every registered contract accept this opt-out; others ignore it.
+  const opts = { requireAllContracts: false };
+  const withTmpDir = (prefix, fn) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    try {
+      return fn(tmp);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+  const withRepo = (fn) =>
+    withTmpDir("wire-engine-", (tmp) => {
+      fs.mkdirSync(path.join(tmp, "contracts/golden"), { recursive: true });
+      return fn(tmp, path.join(tmp, "contracts/golden"));
+    });
+  const rules = (res) => res.findings.map((f) => f.rule).sort();
+
+  it("counts only contracts that validate, while checking every file read", () => {
+    withRepo((tmp, dir) => {
+      fs.copyFileSync(path.join(realDir, sample), path.join(dir, sample));
+      const good = runWireContractsGate(tmp, opts);
+      assert.equal(good.ok, true, JSON.stringify(good.findings));
+      assert.equal(good.validatedCount, 1);
+      assert.equal(good.checkedCount, 1);
+
+      fs.writeFileSync(path.join(dir, "zz-broken.json"), "{ not json");
+      const bad = runWireContractsGate(tmp, opts);
+      assert.equal(bad.ok, false);
+      assert.equal(bad.validatedCount, 1);
+      assert.equal(bad.checkedCount, 2);
+    });
+  });
+
+  it("follows in-root contract symlinks and fails closed on dangling, escaping, or non-file .json entries", () => {
+    withTmpDir("wire-engine-out-", (outside) => {
+      fs.copyFileSync(path.join(realDir, sample), path.join(outside, "escaped.json"));
+      withRepo((tmp, dir) => {
+        fs.mkdirSync(path.join(tmp, "shared"));
+        fs.copyFileSync(path.join(realDir, sample), path.join(tmp, "shared", sample));
+        fs.symlinkSync(path.join(tmp, "shared", sample), path.join(dir, sample));
+        const linked = runWireContractsGate(tmp, opts);
+        assert.equal(linked.ok, true, JSON.stringify(linked.findings));
+        assert.equal(linked.validatedCount, 1);
+
+        fs.symlinkSync(path.join(outside, "escaped.json"), path.join(dir, "escaped.json"));
+        fs.symlinkSync(path.join(tmp, "missing.json"), path.join(dir, "dangling.json"));
+        fs.mkdirSync(path.join(dir, "folder.json"));
+        const bad = runWireContractsGate(tmp, opts);
+        assert.equal(bad.ok, false);
+        assert.deepEqual(rules(bad), ["broken-symlink", "not-a-file", "symlink-escape"]);
+        assert.equal(bad.validatedCount, 1);
+
+        // Only unlistable entries: still empty, with the entry findings kept.
+        fs.rmSync(path.join(dir, sample));
+        assert.deepEqual(rules(runWireContractsGate(tmp, opts)), [
+          "broken-symlink",
+          "empty-contracts-dir",
+          "not-a-file",
+          "symlink-escape",
+        ]);
+      });
+    });
+  });
+
+  it("refuses a contracts directory outside the repository root, lexically or through a symlink", () => {
+    withTmpDir("wire-engine-out-", (outside) => {
+      fs.copyFileSync(path.join(realDir, sample), path.join(outside, sample));
+      withRepo((tmp, dir) => {
+        fs.copyFileSync(path.join(realDir, sample), path.join(dir, sample));
+        assert.deepEqual(rules(runWireContractsGate(tmp, { ...opts, dir: "../elsewhere" })), ["unsafe-contracts-dir"]);
+        assert.deepEqual(rules(runWireContractsGate(tmp, { ...opts, dir: outside })), ["unsafe-contracts-dir"]);
+        fs.symlinkSync(outside, path.join(tmp, "contracts/linked"));
+        assert.deepEqual(rules(runWireContractsGate(tmp, { ...opts, dir: "contracts/linked" })), [
+          "unsafe-contracts-dir",
+        ]);
+        // Negative: an in-root directory (also given as ./-prefixed) passes.
+        assert.equal(runWireContractsGate(tmp, { ...opts, dir: "./contracts/golden" }).ok, true);
+        assert.equal(runWireContractsGate(tmp, opts).ok, true);
+      });
+    });
+  });
+});
