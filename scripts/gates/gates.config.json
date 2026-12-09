@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "xbrief": {
+    "sourcePrefixes": [
+      "api/",
+      "web/",
+      "widget/",
+      "agent/",
+      "scripts/",
+      "contracts/",
+      "docker/",
+      ".cursor/",
+      ".github/workflows/"
+    ],
+    "sourceExactFiles": [
+      "Taskfile.yml",
+      "fly.toml",
+      "fly.web.toml"
+    ]
+  },
+  "docHygiene": {
+    "fixedDocFiles": [
+      "README.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".github/copilot-instructions.md",
+      ".github/pull_request_template.md"
+    ],
+    "fixedDocDirs": [
+      "docs/x-briefs",
+      ".agents/skills",
+      ".claude/skills",
+      ".cursor/rules"
+    ]
+  },
+  "securitySandbox": {
+    "extraSkipDirs": [],
+    "generatedDirs": []
+  },
+  "testIntegrity": {
+    "extraSkipDirs": []
+  }
+}

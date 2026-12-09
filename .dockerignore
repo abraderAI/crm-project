@@ -24,8 +24,6 @@ api/cover.out
 fly.toml
 fly.web.toml
 
-# Deft framework docs (not needed in production image)
-deft/
 vbrief/
 history/
 docs/

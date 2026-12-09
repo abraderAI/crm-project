@@ -1,0 +1,511 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency fail-closed Code-PR x-brief Gate.
+ *
+ * Enforces that any change modifying source code includes or references exactly
+ * one-or-more active (non-`merged`, non-`superseded`) valid filed x-briefs
+ * (`docs/x-briefs/XB-NNN-<slug>.md`) containing non-empty:
+ * - ## User Stories
+ * - ## Acceptance Criteria
+ * - ## Pre-PR Review Log
+ * and exactly one `- **Status:** \`<status>\`` line with a known status.
+ *
+ * Source classification (any match => source):
+ * - repo-specific `xbrief.sourcePrefixes` / `xbrief.sourceExactFiles` from
+ *   scripts/gates/gates.config.json (strict schema, fail closed when missing/malformed);
+ * - built-in prefixes `scripts/gates/` (gate engines + config) and `.github/workflows/`;
+ * - any file with a code extension anywhere in the repo (backstop for new dirs).
+ *
+ * Fail-closed git handling: the root must be the git top-level, the base ref must
+ * resolve, every git call must succeed, renames count as delete + add, and an empty
+ * changed-file list is a failure (never a silent docs-only pass).
+ * Docs-only changes (non-empty, no source path) pass without an x-brief.
+ */
+
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { configErrorFinding, loadGatesConfig } from "./gates-common.mjs";
+
+const XBRIEF_DIR = "docs/x-briefs";
+const XBRIEF_FILE_RE = /^docs\/x-briefs\/XB-\d{3,}-[a-z0-9][a-z0-9-]*\.md$/;
+const XBRIEF_ENTRY_ID_RE = /^(XB-\d{3,})-.*\.md$/;
+const XBRIEF_REF_RE = /\bXB-\d{3,}\b/g;
+
+const BUILTIN_SOURCE_PREFIXES = ["scripts/gates/", ".github/workflows/"];
+const SOURCE_EXT_RE =
+  /\.(?:[cm]?[jt]sx?|go|py|rs|java|kt|kts|rb|php|cs|swift|c|h|cc|cpp|hpp|sh|bash|zsh|ps1|vue|svelte|astro|sql|proto|graphql)$/i;
+const SOURCE_BASENAME_RE = /^Dockerfile(?:\..+)?$/;
+
+const REQUIRED_SECTIONS = ["User Stories", "Acceptance Criteria", "Pre-PR Review Log"];
+const KNOWN_STATUSES = new Set(["draft", "in-progress", "ready-for-pr", "merged", "superseded"]);
+const INACTIVE_STATUSES = new Set(["merged", "superseded"]);
+const STATUS_LINE_RE = /^\s*-\s*\*\*Status:\*\*\s*`?([a-zA-Z0-9_-]+)`?/i;
+
+/**
+ * True if a repo-relative path counts as source code requiring an x-brief.
+ * @param {string} relPath
+ * @param {{ xbrief: { sourcePrefixes: readonly string[], sourceExactFiles: readonly string[] } }} config
+ */
+export function isSourceCodePath(relPath, config) {
+  if (!config || !config.xbrief) {
+    throw new TypeError("isSourceCodePath requires a validated gates config");
+  }
+  const norm = relPath.split(path.sep).join("/");
+  if (config.xbrief.sourceExactFiles.includes(norm)) return true;
+  if (BUILTIN_SOURCE_PREFIXES.some((prefix) => norm.startsWith(prefix))) return true;
+  if (config.xbrief.sourcePrefixes.some((prefix) => norm.startsWith(prefix))) return true;
+  return SOURCE_EXT_RE.test(norm) || SOURCE_BASENAME_RE.test(path.posix.basename(norm));
+}
+
+function isMarkdownTableSep(line) {
+  const t = line.trim();
+  if (!t.includes("|")) return false;
+  const cells = t
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
+  return cells.length >= 2 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+function isEmptyTableRow(line) {
+  const t = line.trim();
+  if (!t.includes("|")) return false;
+  const cells = t
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
+  return cells.length >= 2 && cells.every((c) => c === "" || c === "-");
+}
+
+function hasMeaningfulSectionContent(body) {
+  const stripped = body.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const lines = stripped
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const meaningful = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const next = lines[i + 1] ?? "";
+    // A bare table header + separator with 0 data rows is not meaningful content.
+    if (line.includes("|") && isMarkdownTableSep(next)) {
+      i += 1;
+      continue;
+    }
+    if (isMarkdownTableSep(line)) continue;
+    if (isEmptyTableRow(line)) continue;
+    meaningful.push(line);
+  }
+  return meaningful.length > 0;
+}
+
+/**
+ * Return every declared `- **Status:** \`<status>\`` value outside fenced code blocks, lowercased.
+ * @param {string} content
+ * @returns {string[]}
+ */
+export function extractXbriefStatuses(content) {
+  const statuses = [];
+  let fence = null;
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      const len = fenceMatch[1].length;
+      if (!fence) {
+        fence = { marker, len };
+      } else if (fence.marker === marker && len >= fence.len && trimmed.slice(len).trim() === "") {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence) continue;
+    const m = STATUS_LINE_RE.exec(line);
+    if (m) statuses.push(m[1].toLowerCase());
+  }
+  return statuses;
+}
+
+/**
+ * The single declared status, or null when it is missing or declared more than once.
+ * @param {string} content
+ * @returns {string | null}
+ */
+export function extractXbriefStatus(content) {
+  const statuses = extractXbriefStatuses(content);
+  return statuses.length === 1 ? statuses[0] : null;
+}
+
+/**
+ * Validate the structure and required non-empty sections of an x-brief markdown file.
+ * @param {string} relPath
+ * @param {string} content
+ */
+export function validateXbriefContent(relPath, content) {
+  const findings = [];
+  if (!XBRIEF_FILE_RE.test(relPath)) {
+    findings.push({
+      file: relPath,
+      rule: "xbrief-filename",
+      message: "x-brief path must match docs/x-briefs/XB-NNN-<kebab-slug>.md",
+    });
+  }
+
+  const lines = content.split(/\r?\n/);
+  const sections = new Map();
+  let currentHeading = null;
+  let currentBody = [];
+  let fence = null;
+
+  const flush = () => {
+    if (currentHeading !== null) {
+      sections.set(currentHeading, currentBody.join("\n").trim());
+    }
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      const len = fenceMatch[1].length;
+      if (!fence) {
+        fence = { marker, len };
+      } else if (
+        fence.marker === marker &&
+        len >= fence.len &&
+        trimmed.slice(len).trim() === ""
+      ) {
+        fence = null;
+      }
+      if (currentHeading !== null) {
+        currentBody.push(line);
+      }
+      continue;
+    }
+
+    if (!fence) {
+      const h2 = /^##\s+(.+?)\s*#*$/.exec(line);
+      if (h2) {
+        flush();
+        currentHeading = h2[1].trim();
+        currentBody = [];
+        continue;
+      }
+    }
+
+    if (currentHeading !== null) {
+      currentBody.push(line);
+    }
+  }
+  flush();
+
+  for (const required of REQUIRED_SECTIONS) {
+    if (!sections.has(required)) {
+      findings.push({
+        file: relPath,
+        rule: "xbrief-missing-section",
+        message: `Missing required section '## ${required}'`,
+      });
+      continue;
+    }
+    const body = sections.get(required) || "";
+    if (!hasMeaningfulSectionContent(body)) {
+      findings.push({
+        file: relPath,
+        rule: "xbrief-empty-section",
+        message: `Required section '## ${required}' is empty`,
+      });
+    }
+  }
+
+  const statuses = extractXbriefStatuses(content);
+  if (statuses.length === 0) {
+    findings.push({
+      file: relPath,
+      rule: "xbrief-missing-status",
+      message: "Missing '- **Status:** `<status>`' line",
+    });
+  } else if (statuses.length > 1) {
+    findings.push({
+      file: relPath,
+      rule: "xbrief-ambiguous-status",
+      message: `Status declared ${statuses.length} times (${statuses.join(", ")}) — keep exactly one`,
+    });
+  } else if (!KNOWN_STATUSES.has(statuses[0])) {
+    findings.push({
+      file: relPath,
+      rule: "xbrief-unknown-status",
+      message: `Unknown status '${statuses[0]}' (expected one of: ${[...KNOWN_STATUSES].join(", ")})`,
+    });
+  }
+
+  return findings;
+}
+
+/**
+ * Index every docs/x-briefs/XB-NNN-*.md entry by ID.
+ * @param {string} rootDir
+ * @returns {Map<string, string[]>}
+ */
+function indexXbriefsById(rootDir) {
+  const index = new Map();
+  const dir = path.join(rootDir, XBRIEF_DIR);
+  if (!fs.existsSync(dir)) return index;
+  for (const entry of fs.readdirSync(dir).sort()) {
+    const m = XBRIEF_ENTRY_ID_RE.exec(entry);
+    if (!m) continue;
+    const list = index.get(m[1]) ?? [];
+    list.push(`${XBRIEF_DIR}/${entry}`);
+    index.set(m[1], list);
+  }
+  return index;
+}
+
+function idOfBrief(relPath) {
+  const m = XBRIEF_ENTRY_ID_RE.exec(path.posix.basename(relPath));
+  return m ? m[1] : null;
+}
+
+function git(rootDir, args) {
+  return execFileSync("git", args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+function splitNul(out) {
+  return out.split("\0").filter((s) => s.length > 0);
+}
+
+/**
+ * Compute changed files (committed vs base, plus staged/unstaged/untracked) fail-closed.
+ * Returns `{ files }` or `{ finding }`.
+ * @param {string} rootDir
+ * @param {string} baseRef
+ */
+function getGitChangedFiles(rootDir, baseRef) {
+  const fail = (rule, message) => ({ finding: { file: ".", rule, message } });
+  let toplevel;
+  try {
+    toplevel = git(rootDir, ["rev-parse", "--show-toplevel"]).trim();
+  } catch {
+    return fail("git-diff-failed", `Fail-closed: '${rootDir}' is not inside a git work tree`);
+  }
+  if (fs.realpathSync(toplevel) !== fs.realpathSync(rootDir)) {
+    return fail(
+      "git-root-mismatch",
+      `Fail-closed: --root must be the git top-level ('${toplevel}'), not a subdirectory, so changed paths are classified correctly`,
+    );
+  }
+  try {
+    git(rootDir, ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`]);
+  } catch {
+    return fail(
+      "git-base-missing",
+      `Fail-closed: base ref '${baseRef}' does not resolve to a commit (in CI fetch it, e.g. actions/checkout with fetch-depth: 0)`,
+    );
+  }
+  const files = new Set();
+  try {
+    // -z: no path quoting (non-ASCII paths stay classifiable); --no-renames: a move out of a
+    // source dir reports the deleted source path too.
+    for (const f of splitNul(git(rootDir, ["diff", "-z", "--no-renames", "--name-only", `${baseRef}...HEAD`]))) files.add(f);
+    for (const f of splitNul(git(rootDir, ["diff", "-z", "--no-renames", "--name-only", "HEAD"]))) files.add(f);
+    for (const f of splitNul(git(rootDir, ["ls-files", "-z", "--others", "--exclude-standard"]))) files.add(f);
+  } catch (err) {
+    return fail(
+      "git-diff-failed",
+      `Fail-closed: unable to compute changed files against '${baseRef}': ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`,
+    );
+  }
+  return { files: [...files] };
+}
+
+function getGitCommitText(rootDir, baseRef) {
+  try {
+    return git(rootDir, ["log", "--format=%s%n%b", `${baseRef}..HEAD`]);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Run the Code-PR x-brief gate.
+ * @param {string} rootDir
+ * @param {{ changedFiles?: string[], baseRef?: string, prTitle?: string, prBody?: string, config?: unknown }} [options]
+ */
+export function runXbriefGate(rootDir, options = {}) {
+  const failed = (findings) => ({ ok: false, requiresXbrief: true, briefFiles: [], findings });
+  const loaded = loadGatesConfig(rootDir, options);
+  if (loaded.error) return failed([configErrorFinding(loaded.error)]);
+  const { config } = loaded;
+
+  const findings = [];
+  const explicitFilesMode = Array.isArray(options.changedFiles);
+  let changedFiles = options.changedFiles;
+  const resolvedBaseRef = explicitFilesMode ? options.baseRef : options.baseRef || "origin/main";
+
+  if (!explicitFilesMode) {
+    const detected = getGitChangedFiles(rootDir, resolvedBaseRef);
+    if (detected.finding) return failed([detected.finding]);
+    changedFiles = detected.files;
+  }
+
+  const normalized = changedFiles.map((f) => f.split(path.sep).join("/")).filter((f) => f.length > 0);
+  if (normalized.length === 0) {
+    return failed([
+      {
+        file: ".",
+        rule: "no-changed-files",
+        message: `Fail-closed: no changed files detected${resolvedBaseRef ? ` against '${resolvedBaseRef}'` : ""} — refusing to treat an empty change set as docs-only`,
+      },
+    ]);
+  }
+
+  const sourceChanged = normalized.some((f) => isSourceCodePath(f, config));
+  if (!sourceChanged) {
+    return { ok: true, requiresXbrief: false, briefFiles: [], findings: [] };
+  }
+
+  const index = indexXbriefsById(rootDir);
+  const candidateBriefs = new Set();
+  for (const f of normalized) {
+    if (!XBRIEF_FILE_RE.test(f)) continue;
+    // In git-diff mode, a deleted x-brief is not a candidate (deleting an old brief must not
+    // error), while explicit --files still fails closed on a missing path.
+    if (!explicitFilesMode && !fs.existsSync(path.join(rootDir, f))) continue;
+    candidateBriefs.add(f);
+  }
+
+  // Also resolve explicit XB-NNN references from PR title, PR body, or commit messages.
+  const refText = [
+    options.prTitle || "",
+    options.prBody || "",
+    resolvedBaseRef ? getGitCommitText(rootDir, resolvedBaseRef) : "",
+  ].join("\n");
+  for (const match of new Set(Array.from(refText.matchAll(XBRIEF_REF_RE), (m) => m[0]))) {
+    for (const resolved of index.get(match) ?? []) candidateBriefs.add(resolved);
+  }
+
+  if (candidateBriefs.size === 0) {
+    findings.push({
+      file: `${XBRIEF_DIR}/`,
+      rule: "xbrief-required",
+      message: "Source code was modified without a filed or referenced docs/x-briefs/XB-NNN-<slug>.md brief",
+    });
+    return failed(findings);
+  }
+
+  // Every XB-NNN must map to exactly one file, or references are ambiguous.
+  const reportedDupes = new Set();
+  for (const relPath of candidateBriefs) {
+    const id = idOfBrief(relPath);
+    const owners = id ? index.get(id) ?? [] : [];
+    if (owners.length > 1 && !reportedDupes.has(id)) {
+      reportedDupes.add(id);
+      findings.push({
+        file: owners[0],
+        rule: "xbrief-duplicate-id",
+        message: `${id} is used by ${owners.length} briefs (${owners.join(", ")}) — IDs must be unique`,
+      });
+    }
+  }
+
+  const validBriefs = [];
+  const activeValidBriefs = [];
+  for (const relPath of [...candidateBriefs].sort()) {
+    let content;
+    try {
+      content = fs.readFileSync(path.join(rootDir, relPath), "utf8");
+    } catch (err) {
+      findings.push({
+        file: relPath,
+        rule: "unreadable-file",
+        message: `Failed to read x-brief: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      continue;
+    }
+    const briefFindings = validateXbriefContent(relPath, content);
+    if (briefFindings.length > 0) {
+      findings.push(...briefFindings);
+      continue;
+    }
+    validBriefs.push(relPath);
+    if (!INACTIVE_STATUSES.has(extractXbriefStatus(content))) activeValidBriefs.push(relPath);
+  }
+
+  if (validBriefs.length > 0 && activeValidBriefs.length === 0) {
+    findings.push({
+      file: validBriefs[0],
+      rule: "xbrief-inactive-status",
+      message: `Referenced x-brief(s) are already merged or superseded (${validBriefs.join(", ")}) — file or reference an active x-brief`,
+    });
+  }
+
+  return {
+    ok: findings.length === 0 && activeValidBriefs.length > 0,
+    requiresXbrief: true,
+    briefFiles: activeValidBriefs,
+    findings,
+  };
+}
+
+function main(argv) {
+  let rootDir = process.cwd();
+  let baseRef = "origin/main";
+  let prTitle = process.env.PR_TITLE || "";
+  let prBody = process.env.PR_BODY || "";
+  let explicitFiles;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--root" && argv[i + 1]) {
+      rootDir = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (argv[i] === "--base" && argv[i + 1]) {
+      baseRef = argv[i + 1];
+      i += 1;
+    } else if (argv[i] === "--pr-title" && argv[i + 1]) {
+      prTitle = argv[i + 1];
+      i += 1;
+    } else if (argv[i] === "--pr-body" && argv[i + 1]) {
+      prBody = argv[i + 1];
+      i += 1;
+    } else if (argv[i] === "--files") {
+      explicitFiles = argv.slice(i + 1);
+      break;
+    }
+  }
+
+  const result = runXbriefGate(rootDir, {
+    ...(explicitFiles ? { changedFiles: explicitFiles } : { baseRef }),
+    prTitle,
+    prBody,
+  });
+
+  if (!result.ok) {
+    console.error(`xbrief-gate: FAILED (${result.findings.length} finding(s))`);
+    for (const f of result.findings) {
+      console.error(`  ${f.file} [${f.rule}] ${f.message}`);
+    }
+    process.exit(1);
+  }
+  if (!result.requiresXbrief) {
+    console.log("xbrief-gate: ok (docs-only change; no x-brief required)");
+  } else {
+    console.log(`xbrief-gate: ok (validated ${result.briefFiles.join(", ")})`);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2));
+}

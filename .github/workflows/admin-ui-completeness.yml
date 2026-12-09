@@ -44,11 +44,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Init deft submodule (with fallback to latest)
-        run: |
-          git submodule update --init --depth=1 deft 2>/dev/null || \
-          (rm -rf deft && git clone --depth=1 https://github.com/deftai/directive deft)
-
       - name: Install task CLI
         run: sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin
 
@@ -69,7 +64,7 @@ jobs:
           prompt: |
             Implement Task ${{ matrix.task }} of the Admin UI Completeness spec for the DEFT Evolution CRM project (abraderAI/crm-project).
 
-            START BY reading AGENTS.md — it contains all required framework reading and coding standards.
+            START BY reading AGENTS.md — it contains the repository rules and coding standards.
             Then read SPECIFICATION-admin-ui-completeness.md and implement ONLY the tasks listed under "Task ${{ matrix.task }}" heading.
 
             SPECIFICATION SUMMARY — all tasks are fully independent (no dependencies between tasks):
@@ -88,7 +83,7 @@ jobs:
               Task 13: Minor Fixes — naming convention (hyphens) + /reports redirect
 
             CRITICAL REQUIREMENTS:
-            - Follow every rule in AGENTS.md and the deft files it references
+            - Follow every rule in AGENTS.md and .agents/skills/coding/SKILL.md (including filing docs/x-briefs/XB-NNN-<slug>.md and running task gates)
             - Implement ALL subtasks under Task ${{ matrix.task }} in SPECIFICATION-admin-ui-completeness.md
             - Impersonation token MUST be stored in sessionStorage ONLY — NEVER localStorage
             - Phone number purchase MUST require a confirmation modal (billable action warning)

@@ -1,0 +1,21 @@
+{
+  "contract": "chat.message-response",
+  "version": 1,
+  "cases": [
+    {
+      "name": "ai-response",
+      "payload": {
+        "type": "ai_response",
+        "message": "Thank you for your message. How can I help you today?",
+        "message_id": "0193a7c2-7d3a-7f62-9b5c-4e3a0d9f6c30"
+      }
+    },
+    {
+      "name": "escalation-message-id-omitted",
+      "payload": {
+        "type": "escalation",
+        "message": "Connecting you to a human agent. Please wait..."
+      }
+    }
+  ]
+}

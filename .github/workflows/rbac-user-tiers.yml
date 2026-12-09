@@ -29,11 +29,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Init deft submodule (with fallback to latest)
-        run: |
-          git submodule update --init --depth=1 deft 2>/dev/null || \
-          (rm -rf deft && git clone --depth=1 https://github.com/deftai/directive deft)
-
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25'
@@ -62,7 +57,7 @@ jobs:
           prompt: |
             Implement Phase ${{ inputs.phase }} of the DEFT Evolution CRM project (abraderAI/crm-project).
 
-            START BY reading AGENTS.md — it contains all required framework reading and coding standards.
+            START BY reading AGENTS.md — it contains the repository rules and coding standards.
             Then read SPECIFICATION-rbac-user-tiers.md and implement everything listed under Phase ${{ inputs.phase }}.
 
             SPECIFICATION SUMMARY — Phase dependencies (do NOT implement other phases):
@@ -75,7 +70,7 @@ jobs:
               Phase 7: Conversion flows (Tier 2→3) + home screen customization polish (depends on Phases 3–6)
 
             REQUIREMENTS:
-            - Follow every rule in AGENTS.md and the deft files it references
+            - Follow every rule in AGENTS.md and .agents/skills/coding/SKILL.md (including filing docs/x-briefs/XB-NNN-<slug>.md and running task gates)
             - Implement ALL tasks listed under Phase ${{ inputs.phase }} in SPECIFICATION-rbac-user-tiers.md
             - TDD: write tests first, watch fail, implement, refactor
             - ≥85% test coverage (lines, functions, branches, statements)

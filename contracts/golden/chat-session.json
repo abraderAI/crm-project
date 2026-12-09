@@ -1,0 +1,27 @@
+{
+  "contract": "chat.session",
+  "version": 1,
+  "cases": [
+    {
+      "name": "new-session-with-greeting",
+      "payload": {
+        "token": "golden-fixture-chat-session-token",
+        "session_id": "0193a7c2-6c2f-7e51-8a4b-3d2f9c8e5b20",
+        "visitor_id": "0193a7c2-6c2f-7e51-8a4b-3d2f9c8e5b21",
+        "expires_at": 4102444800,
+        "returning": false,
+        "greeting": "Hi! How can we help you today?"
+      }
+    },
+    {
+      "name": "returning-visitor-greeting-omitted",
+      "payload": {
+        "token": "golden-fixture-chat-session-token",
+        "session_id": "0193a7c2-6c2f-7e51-8a4b-3d2f9c8e5b22",
+        "visitor_id": "0193a7c2-6c2f-7e51-8a4b-3d2f9c8e5b21",
+        "expires_at": 4102444800,
+        "returning": true
+      }
+    }
+  ]
+}

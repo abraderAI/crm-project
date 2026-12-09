@@ -141,9 +141,56 @@ tasks:
       - go test -race -fuzz=FuzzDateParams -fuzztime=5s ./internal/reporting/
       - go test -race -fuzz=FuzzAssigneeParam -fuzztime=5s ./internal/reporting/
 
-  check:
-    desc: Run all pre-commit checks (fmt, lint, test, coverage)
+  gates:test:
+    desc: Run positive & fail-closed negative self-tests for the zero-dependency repo gates
     cmds:
+      - node --test scripts/gates/*.test.mjs
+
+  gates:test-integrity:
+    desc: Run Anti-Cheat Test Integrity Gate
+    cmds:
+      - node scripts/gates/test-integrity-gate.mjs
+
+  gates:security-sandbox:
+    desc: Run Secret & Sandbox Security Gate
+    cmds:
+      - node scripts/gates/security-sandbox-gate.mjs
+
+  gates:doc-hygiene:
+    desc: Run Documentation & Diagram Hygiene Gate
+    cmds:
+      - node scripts/gates/doc-hygiene-gate.mjs --base origin/main
+
+  gates:xbrief:
+    desc: Run Code-PR x-brief Gate against origin/main
+    cmds:
+      - node scripts/gates/xbrief-gate.mjs --base origin/main
+
+  gates:wire-contracts:
+    desc: Run Shared Golden Wire Contracts Gate (Node + Go)
+    cmds:
+      - node scripts/gates/wire-contracts-gate.mjs
+      - cd {{.API_DIR}} && go test -race -count=1 ./internal/contracts/...
+
+  gates:
+    desc: Run all fail-closed repo gates
+    cmds:
+      - task: gates:test
+      - task: gates:test-integrity
+      - task: gates:security-sandbox
+      - task: gates:doc-hygiene
+      - task: gates:xbrief
+      - task: gates:wire-contracts
+
+  verify:gates:
+    desc: Alias for gates (single-target verification command)
+    cmds:
+      - task: gates
+
+  check:
+    desc: Run all pre-commit checks (gates, fmt, lint, test, coverage)
+    cmds:
+      - task: gates
       - task: fmt
       - task: lint
       - task: test

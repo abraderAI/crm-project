@@ -1,0 +1,32 @@
+{
+  "contract": "ws.chat-frame",
+  "version": 1,
+  "cases": [
+    {
+      "name": "chat-message-ai",
+      "payload": {
+        "type": "chat.message",
+        "channel": "chat:0193a7c2-6c2f-7e51-8a4b-3d2f9c8e5b20",
+        "payload": {
+          "message_id": "0193a7c2-7d3a-7f62-9b5c-4e3a0d9f6c30",
+          "body": "Thank you for your message. How can I help you today?",
+          "author": "ai",
+          "type": "ai_response"
+        }
+      }
+    },
+    {
+      "name": "chat-escalated",
+      "payload": {
+        "type": "chat.escalated",
+        "channel": "escalation:0193a7c2-4a0d-7c3f-8e29-1b0d7a6c3900",
+        "payload": {
+          "session_id": "0193a7c2-6c2f-7e51-8a4b-3d2f9c8e5b20",
+          "org_id": "0193a7c2-4a0d-7c3f-8e29-1b0d7a6c3900",
+          "thread_id": "0193a7c2-8e4b-7073-8c6d-5f4b1e0a7d40",
+          "visitor_id": "0193a7c2-6c2f-7e51-8a4b-3d2f9c8e5b21"
+        }
+      }
+    }
+  ]
+}
