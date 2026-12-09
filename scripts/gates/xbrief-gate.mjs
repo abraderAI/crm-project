@@ -57,15 +57,28 @@ const MALFORMED_STATUS = "\u0000malformed";
 const STATUS_DECL_RE = /^\s*[-*]\s*\*\*Status:\*\*(.*)$/i;
 const STATUS_VALUE_RE = /^\s*(`?)([a-z0-9][a-z0-9_-]*)\1\s*$/i;
 
-// Intentional x-brief references in PR / commit text (SLizard round 2: a passing mention
-// such as "unrelated to XB-001" in a commit body no longer counts):
-// - a subject/title containing a parenthesized ID group, e.g. "fix: thing (XB-012)";
-// - a subject/title starting with an ID prefix, e.g. "XB-012: thing";
-// - a trailer line in a body, e.g. "X-Brief: XB-012" or "Refs: XB-012, XB-013".
-const XB_ID_LIST = String.raw`XB-\d{3,}(?:\s*[,/&]\s*XB-\d{3,})*`;
+// Intentional x-brief references in PR / commit text. A passing mention in prose
+// ("unrelated to XB-001") never counts (SLizard round 2); the accepted deliberate forms
+// (SLizard round 3 widened the notation, not the places) are:
+// - title / commit subject: an ID group "fix: thing (XB-012)", a prefix "XB-012: thing",
+//   or a bracketed prefix "[XB-012] thing";
+// - body trailer line: "X-Brief: XB-012", "Refs: XB-012, XB-013", "Refs: [XB-012]",
+//   "Refs: [XB-012](docs/x-briefs/XB-012-x.md)", or the PR-template form
+//   "- **x-brief:** `XB-012` (`docs/x-briefs/XB-012-x.md`)";
+// - body trailer block: a key line with no value ("Refs:") followed by list items that are
+//   each one ID token, optionally followed by " — description".
+// Each ID token may be wrapped in backticks or brackets and carry a markdown link target;
+// IDs are read from the token text only, never from a link target or a parenthetical.
+const XB_TOKEN = String.raw`(?:\[\s*)?` + "`?" + String.raw`XB-\d{3,}` + "`?" + String.raw`(?:\s*\])?(?:\([^()\s]*\))?`;
+const XB_ID_LIST = String.raw`${XB_TOKEN}(?:(?:\s*[,/&]\s*|\s+and\s+|\s+)${XB_TOKEN})*`;
 const REF_GROUP_RE = new RegExp(String.raw`\((${XB_ID_LIST})\)`, "g");
-const REF_PREFIX_RE = new RegExp(String.raw`^\s*\[?(${XB_ID_LIST})\]?\s*:`);
-const REF_TRAILER_RE = new RegExp(String.raw`^\s*(?:X-Brief|Brief|Refs?)\s*:\s*(${XB_ID_LIST})\s*\.?\s*$`, "i");
+const REF_PREFIX_RE = new RegExp(String.raw`^\s*(?:\[\s*(${XB_ID_LIST})\s*\](?!\()|(${XB_ID_LIST})\s*:)`);
+const REF_KEY = String.raw`(?:\*\*|__)?(?:X-?Brief|Brief|Refs?)\s*(?::\s*(?:\*\*|__)?|(?:\*\*|__)\s*:)`;
+const REF_TRAILER_RE = new RegExp(
+  String.raw`^\s*(?:[-*+]\s+)?${REF_KEY}\s*(${XB_ID_LIST})?\s*(?:\([^()]*\))?\s*\.?\s*$`,
+  "i",
+);
+const REF_LIST_ITEM_RE = new RegExp(String.raw`^\s*[-*+]\s+(${XB_TOKEN})\s*(?:(?:—|–|-|:)\s+\S.*)?$`);
 
 /**
  * True if a repo-relative path counts as source code requiring an x-brief.
@@ -169,13 +182,27 @@ export function extractIntentionalXbriefRefs(subject, body) {
   const firstLine = (subject || "").split(/\r?\n/)[0];
   for (const m of firstLine.matchAll(REF_GROUP_RE)) lists.push(m[1]);
   const prefix = REF_PREFIX_RE.exec(firstLine);
-  if (prefix) lists.push(prefix[1]);
+  if (prefix) lists.push(prefix[1] ?? prefix[2]);
+  let inBlock = false;
   for (const line of (body || "").split(/\r?\n/)) {
+    if (inBlock) {
+      const item = REF_LIST_ITEM_RE.exec(line);
+      if (item) {
+        lists.push(item[1]);
+        continue;
+      }
+      inBlock = false;
+    }
     const trailer = REF_TRAILER_RE.exec(line);
-    if (trailer) lists.push(trailer[1]);
+    if (!trailer) continue;
+    if (trailer[1]) lists.push(trailer[1]);
+    else inBlock = true;
   }
   const ids = new Set();
-  for (const list of lists) for (const m of list.matchAll(XBRIEF_REF_RE)) ids.add(m[0]);
+  for (const list of lists) {
+    // Drop markdown link targets so only the visible ID text counts.
+    for (const m of list.replace(/\([^()]*\)/g, " ").matchAll(XBRIEF_REF_RE)) ids.add(m[0]);
+  }
   return [...ids];
 }
 
@@ -319,6 +346,46 @@ function indexXbriefsById(rootDir) {
     index.set(m[1], list);
   }
   return index;
+}
+
+/**
+ * A brief must be a regular file whose real path is inside the repository's real
+ * `docs/x-briefs/` directory (SLizard round 3): a symlink named like a brief may point at a
+ * file elsewhere in or outside the repo, and that file must never satisfy the gate.
+ * Returns a finding, or null when the placement is fine. A missing path returns null so the
+ * reader reports it as `unreadable-file`.
+ * @param {string} rootDir
+ * @param {string} relPath
+ */
+function briefPlacementFinding(rootDir, relPath) {
+  const full = path.join(rootDir, relPath);
+  let lst;
+  try {
+    lst = fs.lstatSync(full);
+  } catch {
+    return null;
+  }
+  const fail = (message) => ({ file: relPath, rule: "xbrief-not-regular-file", message });
+  let real;
+  let dirReal;
+  try {
+    real = fs.realpathSync(full);
+    dirReal = fs.realpathSync(path.join(rootDir, XBRIEF_DIR));
+  } catch {
+    return fail("Fail-closed: x-brief symlink does not resolve");
+  }
+  const rel = path.relative(dirReal, real);
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel) || rel.includes(path.sep)) {
+    return fail(`Fail-closed: x-brief must be a file directly inside ${XBRIEF_DIR}/; '${relPath}' resolves elsewhere`);
+  }
+  if (!fs.statSync(real).isFile()) {
+    return fail(`Fail-closed: x-brief '${relPath}' is not a regular file`);
+  }
+  if (lst.isSymbolicLink() && real !== path.join(dirReal, path.basename(relPath))) {
+    // An in-directory alias (XB-009-x.md -> XB-001-y.md) would let one brief satisfy two IDs.
+    return fail(`Fail-closed: x-brief '${relPath}' is a symlink to another file; commit the brief itself`);
+  }
+  return null;
 }
 
 function idOfBrief(relPath) {
@@ -487,6 +554,11 @@ export function runXbriefGate(rootDir, options = {}) {
   const validBriefs = [];
   const activeValidBriefs = [];
   for (const relPath of [...candidateBriefs].sort()) {
+    const placement = briefPlacementFinding(rootDir, relPath);
+    if (placement) {
+      findings.push(placement);
+      continue;
+    }
     let content;
     try {
       content = fs.readFileSync(path.join(rootDir, relPath), "utf8");

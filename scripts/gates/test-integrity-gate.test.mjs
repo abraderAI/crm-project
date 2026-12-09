@@ -17,7 +17,7 @@ import {
 // Self-tests never read a repo's real gates.config.json: they inject this fixture config.
 const CONFIG = {
   schemaVersion: 1,
-  xbrief: { sourcePrefixes: ["src/"], sourceExactFiles: [] },
+  xbrief: { sourcePrefixes: ["src/"], sourceExactFiles: [], nonSourceDirs: [] },
   docHygiene: { fixedDocFiles: ["README.md"], fixedDocDirs: [] },
   securitySandbox: { extraSkipDirs: [], generatedDirs: [] },
   testIntegrity: { extraSkipDirs: [] },
@@ -456,5 +456,43 @@ describe("test-integrity-gate", () => {
     });
     assert.deepEqual(res.findings, []);
     assert.equal(res.scannedCount, 1);
+  });
+
+  it("refuses explicit --files targets outside the repository root, also via symlink, without reading them (SLizard round 3)", () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "gate-ti-out-"));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gate-ti-root-"));
+    try {
+      // The outside file would be a finding if it were scanned.
+      fs.writeFileSync(path.join(outside, "leak.test.ts"), js(['it~only("x", () => {});']));
+      fs.mkdirSync(path.join(tmp, "web/src"), { recursive: true });
+      fs.writeFileSync(path.join(tmp, "web/src/ok.test.ts"), js(['it("x", () => {});']));
+      fs.symlinkSync(path.join(outside, "leak.test.ts"), path.join(tmp, "web/src/link.test.ts"));
+      const run = (files) => runTestIntegrityGate(tmp, { config: CONFIG, files });
+      const rulesOf = (res) => res.findings.map((f) => f.rule);
+
+      const abs = run([path.join(outside, "leak.test.ts")]);
+      assert.deepEqual(rulesOf(abs), ["target-outside-root"]);
+      assert.equal(abs.scannedCount, 0);
+      assert.deepEqual(rulesOf(run([`../${path.basename(outside)}/leak.test.ts`])), ["target-outside-root"]);
+      assert.deepEqual(rulesOf(run(["web/../../x.test.ts"])), ["target-outside-root"]);
+      const viaLink = run(["web/src/link.test.ts"]);
+      assert.deepEqual(rulesOf(viaLink), ["symlink-escape"]);
+      assert.equal(viaLink.scannedCount, 0);
+
+      // Negative: in-root relative, absolute, real-path absolute, and ./-prefixed targets scan normally.
+      for (const files of [
+        ["web/src/ok.test.ts"],
+        [path.join(tmp, "web/src/ok.test.ts")],
+        [path.join(fs.realpathSync(tmp), "web/src/ok.test.ts")],
+        ["./web/src/ok.test.ts"],
+      ]) {
+        const ok = run(files);
+        assert.deepEqual(ok.findings, [], String(files));
+        assert.equal(ok.scannedCount, 1);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

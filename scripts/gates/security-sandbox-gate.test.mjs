@@ -16,7 +16,7 @@ import {
 function testConfig(overrides = {}) {
   return {
     schemaVersion: 1,
-    xbrief: { sourcePrefixes: ["src/"], sourceExactFiles: [] },
+    xbrief: { sourcePrefixes: ["src/"], sourceExactFiles: [], nonSourceDirs: [] },
     docHygiene: { fixedDocFiles: ["README.md"], fixedDocDirs: [] },
     securitySandbox: { extraSkipDirs: [], generatedDirs: [], ...overrides },
     testIntegrity: { extraSkipDirs: [] },
@@ -254,6 +254,37 @@ describe("security-sandbox-gate", () => {
     assert.deepEqual(scanFileSecurity("web/src/h.ts", farApart), []);
     assert.deepEqual(scanFileSecurity("web/src/h.test.ts", tokenList), []);
     assert.deepEqual(scanFileSecurity("docs/sandbox.md", tokenList), []);
+  });
+
+  it("honors sandbox-ok / csp-ok / pem-ok only in real comments, never inside string literals (SLizard round 3)", () => {
+    // Positive (finding stays): the marker text sits inside a string on the same or previous line.
+    const inString = [
+      [`const note = "// sandbox-ok: looks like a comment"; el.sandbox = "${SCRIPTS} ${SAME_ORIGIN}";`, "web/src/a.ts", "iframe-sandbox-escape"],
+      [`const note = "/* csp-ok: fake */";\nconst csp = [${UNSAFE_EVAL}];`, "web/src/b.ts", "csp-unsafe-eval"],
+      [`const t = \`# csp-ok: fake\`; const csp = [${UNSAFE_EVAL}];`, "web/src/c.ts", "csp-unsafe-eval"],
+      [`const h = '<!-- sandbox-ok: fake -->'; f.sandbox = "${SCRIPTS} ${SAME_ORIGIN}";`, "web/src/d.ts", "iframe-sandbox-escape"],
+      [`policy: "# csp-ok: fake ${UNSAFE_EVAL}"`, "deploy/policy.yml", "csp-unsafe-eval"],
+      [`const KEY = "// pem-ok: fake";\nconst k = \`${PEM_RSA}\n${PEM_BODY}\n${PEM_RSA_END}\`;`, "web/src/sign.test.ts", "private-key-pem"],
+    ];
+    for (const [src, file, rule] of inString) {
+      assert.deepEqual(rules(scanFileSecurity(file, src)), [rule], src);
+    }
+    // A marker inside a multi-line template literal is string content, not a comment.
+    const templ = ["const html = `", "  // sandbox-ok: not a comment here", `  <iframe sandbox="${SCRIPTS} ${SAME_ORIGIN}">`, "`;"].join("\n");
+    assert.deepEqual(rules(scanFileSecurity("web/src/e.ts", templ)), ["iframe-sandbox-escape"]);
+
+    // Negative (exempt): line, block, trailing, HTML and hash comments.
+    const ok = [
+      [`// sandbox-ok: trusted admin preview\nel.sandbox = "${SCRIPTS} ${SAME_ORIGIN}";`, "web/src/f.ts"],
+      [`el.sandbox = "${SCRIPTS} ${SAME_ORIGIN}"; /* sandbox-ok: trusted */`, "web/src/g.ts"],
+      [`const csp = [${UNSAFE_EVAL}]; // csp-ok: accepted risk #857`, "web/src/h.ts"],
+      [`<!-- sandbox-ok: third-party widget -->\n<iframe sandbox="${SCRIPTS} ${SAME_ORIGIN}" src="https://x"></iframe>`, "public/i.html"],
+      [`# csp-ok: legacy policy\npolicy: "${UNSAFE_EVAL}"`, "deploy/policy.yml"],
+      [`/*\n * Accepted risk.\n * csp-ok: documented in docs/security.md */\nconst csp = [${UNSAFE_EVAL}];`, "web/src/j.ts"],
+    ];
+    for (const [src, file] of ok) {
+      assert.deepEqual(scanFileSecurity(file, src), [], src);
+    }
   });
 
   it("pairs sandbox tokens only within the window and reports each pairing line once (SLizard round 2: stale partner index)", () => {

@@ -32,7 +32,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { configErrorFinding, loadGatesConfig, toRepoRel, walkRepoFiles } from "./gates-common.mjs";
+import { configErrorFinding, loadGatesConfig, resolveExplicitTarget, walkRepoFiles } from "./gates-common.mjs";
 
 // Lockfiles hold integrity hashes, not secrets; they are the only text files never scanned.
 const LOCKFILE_BASENAMES = new Set([
@@ -117,11 +117,12 @@ const tokenRe = (t) => new RegExp(`(?<![A-Za-z0-9_-])${t}(?![A-Za-z0-9_-])`, "i"
 const SANDBOX_SCRIPTS_RE = tokenRe(SANDBOX_SCRIPTS_TOKEN);
 const SANDBOX_SAME_ORIGIN_RE = tokenRe(SANDBOX_SAME_ORIGIN_TOKEN);
 const SANDBOX_WINDOW_LINES = 12;
-const SANDBOX_OK_RE = /(?:\/\/|\/\*|#|<!--)\s*sandbox-ok:\s*\S+/i;
+const SANDBOX_OK_RE = /(?<![\w-])sandbox-ok:\s*\S+/i;
 
 const CSP_UNSAFE_EVAL_RE = new RegExp(`['"\`]${["unsafe", "eval"].join("-")}['"\`]`, "i");
-const PEM_OK_RE = /(?:\/\/|\/\*|#|<!--)\s*pem-ok:\s*\S+/i;
-const CSP_OK_RE = /(?:\/\/|\/\*|#|<!--)\s*csp-ok:\s*\S+/i;
+// Annotation markers, matched only against a line's comment text (see commentText).
+const PEM_OK_RE = /(?<![\w-])pem-ok:\s*\S+/i;
+const CSP_OK_RE = /(?<![\w-])csp-ok:\s*\S+/i;
 
 function isLockfile(normRel) {
   return LOCKFILE_BASENAMES.has(path.posix.basename(normRel));
@@ -145,7 +146,9 @@ export function isScannableSecurityPath(relPath) {
  * template/string characters are emitted verbatim so `<iframe sandbox="...">` inside
  * template strings is still scanned while `/api/*` never opens a fake block comment.
  * @param {string} line
- * @param {{ inBlockComment: boolean, inTemplate: boolean, inRawBacktick: boolean }} state
+ * Comment text seen on the line is appended to `state.comment` (the caller resets it per
+ * line), so annotations are honored only inside real comments.
+ * @param {{ inBlockComment: boolean, inTemplate: boolean, inRawBacktick: boolean, comment: string }} state
  * @param {{ allowMarkupApostrophe: boolean, allowJsTemplate: boolean, allowGoRawBacktick: boolean }} opts
  */
 function stripCodeCommentsLine(line, state, opts) {
@@ -159,7 +162,10 @@ function stripCodeCommentsLine(line, state, opts) {
       if (ch === "*" && next === "/") {
         state.inBlockComment = false;
         out += " ";
+        state.comment += "*/";
         i += 1;
+      } else {
+        state.comment += ch;
       }
       continue;
     }
@@ -221,16 +227,55 @@ function stripCodeCommentsLine(line, state, opts) {
     }
 
     if (ch === "/" && next === "/") {
+      state.comment += line.slice(i);
       break;
     }
     if (ch === "/" && next === "*") {
       state.inBlockComment = true;
       out += " ";
+      state.comment += "/*";
       i += 1;
       continue;
     }
 
     out += ch;
+  }
+  return out;
+}
+
+/**
+ * Return the comment text of a line outside string literals: `<!-- ... -->` segments and,
+ * when `allowHash` is set, a `#` comment that starts the line or follows whitespace.
+ * Quotes are tracked naively (single, double, backtick); an unterminated quote hides the
+ * rest of the line, which only ever drops an annotation (fail closed).
+ * @param {string} text
+ * @param {{ allowHash: boolean }} opts
+ */
+function unquotedCommentText(text, opts) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < text.length) i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (text.startsWith("<!--", i)) {
+      const end = text.indexOf("-->", i + 4);
+      out += ` ${text.slice(i, end === -1 ? text.length : end + 3)}`;
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+    if (opts.allowHash && ch === "#" && (i === 0 || /\s/.test(text[i - 1]))) {
+      out += ` ${text.slice(i)}`;
+      break;
+    }
   }
   return out;
 }
@@ -309,17 +354,33 @@ export function scanFileSecurity(relPath, content, opts = {}) {
   };
 
   const lines = content.split(/\r?\n/);
-  const commentState = { inBlockComment: false, inTemplate: false, inRawBacktick: false };
+  const commentState = { inBlockComment: false, inTemplate: false, inRawBacktick: false, comment: "" };
+  // Comment-only text per line: `sandbox-ok` / `csp-ok` / `pem-ok` count only there, never
+  // inside a string literal (SLizard round 3). C-style files use the stripper's comments plus
+  // HTML comments in the code; other files use `#` and HTML comments outside quotes.
+  const commentText = [];
   const flaggedSandboxLines = new Set();
   let lastScriptsIdx = -Infinity;
   let lastSameOriginIdx = -Infinity;
 
+  // Pre-pass so an annotation on the line before is known when a line is checked.
+  const codeLines = lines.map((line) => {
+    if (!isCStyle) {
+      commentText.push(unquotedCommentText(line, { allowHash: true }));
+      return line;
+    }
+    commentState.comment = "";
+    const code = stripCodeCommentsLine(line, commentState, stripOpts);
+    commentText.push(`${commentState.comment} ${unquotedCommentText(code, { allowHash: false })}`);
+    return code;
+  });
+
   const annotatedAt = (re, idx) =>
-    idx >= 0 && (re.test(lines[idx]) || (idx > 0 && re.test(lines[idx - 1])));
+    idx >= 0 && (re.test(commentText[idx]) || (idx > 0 && re.test(commentText[idx - 1])));
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    const codeOnly = isCStyle ? stripCodeCommentsLine(line, commentState, stripOpts) : line;
+    const codeOnly = codeLines[i];
 
     // 1a. Live token rules run on ALL text files (production, tests, E2E, fixtures, docs, config).
     //     matchAll (/g) so a placeholder cannot shadow a real token on the same line.
@@ -409,48 +470,6 @@ function readTextOrNull(fullPath) {
   const buf = fs.readFileSync(fullPath);
   if (buf.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return null;
   return buf.toString("utf8");
-}
-
-/**
- * Resolve an explicit `--files` target and confine it to the repository root: a path
- * (relative or absolute) outside the root, or a symlink resolving outside it, is a
- * fail-closed finding and is never read. A missing in-root path is left for the reader
- * to report as `unreadable-file`.
- * @param {string} rootDir
- * @param {string} f
- * @returns {{ fullPath: string, relPath: string, finding?: undefined } | { finding: {file: string, line: number, rule: string, message: string} }}
- */
-function resolveExplicitTarget(rootDir, f) {
-  const rootAbs = path.resolve(rootDir);
-  const rootReal = fs.existsSync(rootAbs) ? fs.realpathSync(rootAbs) : rootAbs;
-  const fullPath = path.resolve(rootAbs, f);
-  const isWithin = (root, p) => {
-    const rel = path.relative(root, p);
-    return !(rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
-  };
-  const lexicalRoot = isWithin(rootAbs, fullPath) ? rootAbs : isWithin(rootReal, fullPath) ? rootReal : null;
-  if (lexicalRoot === null) {
-    return {
-      finding: {
-        file: f,
-        line: 1,
-        rule: "target-outside-root",
-        message: "Fail-closed: explicit target is outside the repository root and is never scanned",
-      },
-    };
-  }
-  const relPath = toRepoRel(lexicalRoot, fullPath);
-  if (fs.existsSync(fullPath) && !isWithin(rootReal, fs.realpathSync(fullPath))) {
-    return {
-      finding: {
-        file: relPath,
-        line: 1,
-        rule: "symlink-escape",
-        message: "Fail-closed: explicit target resolves outside the repository root and is never scanned",
-      },
-    };
-  }
-  return { fullPath, relPath };
 }
 
 /**

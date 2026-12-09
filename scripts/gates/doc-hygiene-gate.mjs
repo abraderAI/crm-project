@@ -971,8 +971,8 @@ export function runDocHygieneGate(rootDir, options = {}) {
       findings.push({
         file: relPath,
         line: 1,
-        rule: "symlink-escape",
-        message: `Target path escapes repository root: '${relPath}'`,
+        rule: "target-outside-root",
+        message: `Fail-closed: target path is outside the repository root and is never read: '${relPath}'`,
       });
       continue;
     }

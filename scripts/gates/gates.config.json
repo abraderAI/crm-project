@@ -16,7 +16,8 @@
       "Taskfile.yml",
       "fly.toml",
       "fly.web.toml"
-    ]
+    ],
+    "nonSourceDirs": []
   },
   "docHygiene": {
     "fixedDocFiles": [

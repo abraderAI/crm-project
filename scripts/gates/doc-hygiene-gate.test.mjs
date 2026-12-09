@@ -12,7 +12,7 @@ import { runDocHygieneGate, scanMarkdownFile } from "./doc-hygiene-gate.mjs";
 function cfg(fixedDocFiles = ["README.md"], fixedDocDirs = []) {
   return {
     schemaVersion: 1,
-    xbrief: { sourcePrefixes: ["src/"], sourceExactFiles: [] },
+    xbrief: { sourcePrefixes: ["src/"], sourceExactFiles: [], nonSourceDirs: [] },
     docHygiene: { fixedDocFiles, fixedDocDirs },
     securitySandbox: { extraSkipDirs: [], generatedDirs: [] },
     testIntegrity: { extraSkipDirs: [] },
@@ -526,18 +526,19 @@ describe("doc-hygiene-gate", () => {
       assert.equal(ancestorEscRes.ok, false);
       assert.equal(ancestorEscRes.findings[0].rule, "symlink-escape");
 
-      // Passing external relative or absolute --files paths fails closed with symlink-escape
+      // Passing external relative or absolute --files paths fails closed with target-outside-root
+      // (the same rule as security-sandbox and test-integrity).
       const relOutsidePath = path.relative(tmpValid, path.join(outside, "secret.md"));
       const relFilesRes = runDocHygieneGate(tmpValid, { config: dirCfg, files: [relOutsidePath] });
       assert.equal(relFilesRes.ok, false);
-      assert.equal(relFilesRes.findings[0].rule, "symlink-escape");
+      assert.equal(relFilesRes.findings[0].rule, "target-outside-root");
 
       const absFilesRes = runDocHygieneGate(tmpValid, {
         config: dirCfg,
         files: [path.join(outside, "secret.md")],
       });
       assert.equal(absFilesRes.ok, false);
-      assert.equal(absFilesRes.findings[0].rule, "symlink-escape");
+      assert.equal(absFilesRes.findings[0].rule, "target-outside-root");
     } finally {
       fs.rmSync(tmpValid, { recursive: true, force: true });
       fs.rmSync(tmpBad, { recursive: true, force: true });

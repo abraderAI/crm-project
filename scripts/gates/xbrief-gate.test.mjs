@@ -21,6 +21,7 @@ const CONFIG = validateGatesConfig({
   xbrief: {
     sourcePrefixes: ["web/", "api/", "contracts/", ".cursor/"],
     sourceExactFiles: ["Taskfile.yml", "package.json"],
+    nonSourceDirs: [],
   },
   docHygiene: { fixedDocFiles: ["README.md"], fixedDocDirs: [] },
   securitySandbox: { extraSkipDirs: [], generatedDirs: [] },
@@ -296,6 +297,64 @@ describe("xbrief-gate", () => {
       assert.deepEqual(run(tmp).briefFiles, [briefRel]);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts bracketed, linked, template, and list-block reference notations while still ignoring prose (SLizard round 3)", () => {
+    const cases = [
+      ["", "- **x-brief:** `XB-012` (`docs/x-briefs/XB-012-x.md`)", ["XB-012"]],
+      ["", "Refs: [XB-012]", ["XB-012"]],
+      ["", "Refs: [XB-012](docs/x-briefs/XB-012-x.md), `XB-013`", ["XB-012", "XB-013"]],
+      ["", "**X-Brief**: XB-012 and XB-013", ["XB-012", "XB-013"]],
+      ["", "Refs:\n- XB-012\n- [XB-013](docs/x-briefs/XB-013-y.md)\n* `XB-014` — gate work", ["XB-012", "XB-013", "XB-014"]],
+      ["[XB-012] fix the thing", "", ["XB-012"]],
+      // IDs come from the visible token only, never from a link target.
+      ["", "Refs: [XB-012](docs/x-briefs/XB-099-other.md)", ["XB-012"]],
+    ];
+    for (const [subject, body, want] of cases) {
+      assert.deepEqual(extractIntentionalXbriefRefs(subject, body), want, body || subject);
+    }
+    // Prose and out-of-block forms never count.
+    const prose = [
+      ["", "See [XB-012](docs/x-briefs/XB-012-x.md) for background.", []],
+      ["", "- XB-012", []], // a list item outside a trailer block
+      ["", "Refs:\n- XB-012 is related", []], // list item with prose
+      ["", "Refs:\nXB-012", []], // not a list item
+      ["", "Refs:\n- XB-012\n\n- XB-013", ["XB-012"]], // a blank line ends the block
+      ["", "- **x-brief:** `XB-NNN` (`docs/x-briefs/XB-NNN-<slug>.md`) — or `N/A (docs-only PR)`", []],
+      ["fix [XB-012](x) wording", "", []],
+    ];
+    for (const [subject, body, want] of prose) {
+      assert.deepEqual(extractIntentionalXbriefRefs(subject, body), want, body || subject);
+    }
+  });
+
+  it("rejects a brief that is a symlink to a file outside docs/x-briefs or to another brief (SLizard round 3)", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gate-xb-link-"));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "gate-xb-out-"));
+    try {
+      fs.mkdirSync(path.join(tmp, "docs/x-briefs"), { recursive: true });
+      fs.mkdirSync(path.join(tmp, "notes"));
+      fs.writeFileSync(path.join(outside, "brief.md"), VALID_BRIEF);
+      fs.writeFileSync(path.join(tmp, "notes/brief.md"), VALID_BRIEF);
+      fs.writeFileSync(path.join(tmp, "docs/x-briefs/XB-001-real.md"), VALID_BRIEF);
+      const brief = (name) => `docs/x-briefs/${name}`;
+      fs.symlinkSync(path.join(outside, "brief.md"), path.join(tmp, brief("XB-002-out.md")));
+      fs.symlinkSync(path.join(tmp, "notes/brief.md"), path.join(tmp, brief("XB-003-in-repo.md")));
+      fs.symlinkSync(path.join(tmp, brief("XB-001-real.md")), path.join(tmp, brief("XB-004-alias.md")));
+      for (const name of ["XB-002-out.md", "XB-003-in-repo.md", "XB-004-alias.md"]) {
+        const res = run(tmp, { changedFiles: ["web/a.ts", brief(name)] });
+        assert.equal(res.ok, false, name);
+        assert.deepEqual(res.findings.map((f) => f.rule), ["xbrief-not-regular-file"], name);
+        const byRef = run(tmp, { changedFiles: ["web/a.ts"], prBody: `X-Brief: ${name.slice(0, 6)}` });
+        assert.equal(byRef.ok, false, name);
+      }
+      // Negative: the real brief passes, by path and by reference.
+      assert.equal(run(tmp, { changedFiles: ["web/a.ts", brief("XB-001-real.md")] }).ok, true);
+      assert.equal(run(tmp, { changedFiles: ["web/a.ts"], prBody: "X-Brief: XB-001" }).ok, true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
     }
   });
 

@@ -36,7 +36,8 @@
  *      `# allow-ignore-exit: <reason>` (except strictly anchored safe non-test
  *      utility queries in the final command segment with no `&&` / `;`).
  * Walks every file including in-repo symlinks (dangling/escaping symlinks are
- * findings). Repo-specific skip dirs come from scripts/gates/gates.config.json
+ * findings). Explicit `--files` targets must stay inside the root, also after symlink
+ * resolution (`target-outside-root` / `symlink-escape`). Repo-specific skip dirs come from scripts/gates/gates.config.json
  * (strict schema, fail closed when missing/malformed). The gate scans its own
  * self-test like any other test file: fixtures there are assembled at runtime.
  */
@@ -45,7 +46,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { configErrorFinding, loadGatesConfig, toRepoRel, walkRepoFiles } from "./gates-common.mjs";
+import { configErrorFinding, loadGatesConfig, resolveExplicitTarget, walkRepoFiles } from "./gates-common.mjs";
 
 const JS_TEST_FILE_RE =
   /(?:^|\/)(?:__tests__\/.*\.(?:[cm]?[jt]sx?)|.*\.(?:test|spec)\.(?:[cm]?[jt]sx?))$/;
@@ -855,10 +856,14 @@ export function runTestIntegrityGate(rootDir, options = {}) {
   const explicit = Array.isArray(options.files) && options.files.length > 0;
   let targets;
   if (explicit) {
-    targets = options.files.map((f) => ({
-      fullPath: path.isAbsolute(f) ? f : path.join(rootDir, f),
-      relPath: toRepoRel(rootDir, f),
-    }));
+    // Explicit targets are confined to the root, also after symlink resolution
+    // (SLizard round 3): anything outside is a finding and is never read.
+    targets = [];
+    for (const f of options.files) {
+      const resolved = resolveExplicitTarget(rootDir, f);
+      if (resolved.finding) findings.push(resolved.finding);
+      else targets.push(resolved);
+    }
   } else {
     const walked = walkRepoFiles(rootDir, { skipRelDirs: loaded.config.testIntegrity.extraSkipDirs });
     findings.push(...walked.findings);

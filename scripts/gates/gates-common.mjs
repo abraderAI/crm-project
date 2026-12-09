@@ -47,6 +47,11 @@ const SCHEMA = {
   xbrief: {
     sourcePrefixes: { kind: "prefix", minItems: 1 },
     sourceExactFiles: { kind: "file", minItems: 0 },
+    // Top-level dirs that hold tracked code but are deliberately not source (docs examples,
+    // archives, generated output). Not used for classification (the code-extension backstop
+    // still applies there); the repo config sanity test requires every code-bearing top-level
+    // dir to be a source prefix or listed here, so a new code dir is a visible decision.
+    nonSourceDirs: { kind: "dir", minItems: 0 },
   },
   docHygiene: {
     fixedDocFiles: { kind: "file", minItems: 1 },
@@ -329,4 +334,46 @@ export function walkRepoFiles(rootDir, options = {}) {
 export function toRepoRel(rootDir, f) {
   const rel = path.isAbsolute(f) ? path.relative(rootDir, f) : f;
   return path.posix.normalize(rel.split(path.sep).join("/").replace(/\\/g, "/"));
+}
+
+/**
+ * Resolve an explicit `--files` target and confine it to the repository root: a path
+ * (relative or absolute) outside the root, or a symlink resolving outside it, is a
+ * fail-closed finding and is never read. A missing in-root path is left for the reader
+ * to report as `unreadable-file`.
+ * @param {string} rootDir
+ * @param {string} f
+ * @returns {{ fullPath: string, relPath: string, finding?: undefined } | { finding: {file: string, line: number, rule: string, message: string} }}
+ */
+export function resolveExplicitTarget(rootDir, f) {
+  const rootAbs = path.resolve(rootDir);
+  const rootReal = fs.existsSync(rootAbs) ? fs.realpathSync(rootAbs) : rootAbs;
+  const fullPath = path.resolve(rootAbs, f);
+  const isWithin = (root, p) => {
+    const rel = path.relative(root, p);
+    return !(rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
+  };
+  const lexicalRoot = isWithin(rootAbs, fullPath) ? rootAbs : isWithin(rootReal, fullPath) ? rootReal : null;
+  if (lexicalRoot === null) {
+    return {
+      finding: {
+        file: f,
+        line: 1,
+        rule: "target-outside-root",
+        message: "Fail-closed: explicit target is outside the repository root and is never scanned",
+      },
+    };
+  }
+  const relPath = toRepoRel(lexicalRoot, fullPath);
+  if (fs.existsSync(fullPath) && !isWithin(rootReal, fs.realpathSync(fullPath))) {
+    return {
+      finding: {
+        file: relPath,
+        line: 1,
+        rule: "symlink-escape",
+        message: "Fail-closed: explicit target resolves outside the repository root and is never scanned",
+      },
+    };
+  }
+  return { fullPath, relPath };
 }
