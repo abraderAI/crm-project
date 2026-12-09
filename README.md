@@ -175,8 +175,8 @@ A full-stack CRM and community platform built on a hierarchical threaded content
 | `/admin/moderation` | Content moderation queue |
 | `/admin/audit-log` | Platform-wide audit log — date range picker, action/entity-type/user filters, expandable before/after JSON diffs, user names with org badges |
 | `/admin/channels` | IO Channel configuration hub |
-|| `/admin/channels/[type]` | Per-channel config, health, and DLQ monitor (`email` \| `voice` \| `chat`) |
-|| `/admin/channels/email` | Email channel — includes **Email Inboxes** panel: add/edit/delete IMAP inboxes with routing action selector |
+| `/admin/channels/[type]` | Per-channel config, health, and DLQ monitor (`email` \| `voice` \| `chat`) |
+| `/admin/channels/email` | Email channel — includes **Email Inboxes** panel: add/edit/delete IMAP inboxes with routing action selector |
 | `/admin/feature-flags` | Feature flag management — 3 seeded flags (community_voting, voice_module, maintenance_mode) with toggle controls |
 | `/admin/settings` | System settings — 6 seeded platform settings (pipeline stages, templates, notifications, upload limits, webhook retry, LLM rate limits) with JSON editor |
 | `/admin/security` | Security monitoring — recent logins and failed authentication events, user names with org badges |
@@ -359,7 +359,7 @@ The `global-support` and `global-leads` spaces are served under `/v1/global-spac
 | `GET` | `/v1/global-spaces/{space}/threads` | List threads — enriched with `author_email`, `author_name`, `org_name`; cursor-paginated |
 | `POST` | `/v1/global-spaces/{space}/threads` | Create a thread in a global space; a non-empty body is atomically saved as the first customer timeline entry |
 | `GET` | `/v1/global-spaces/{space}/threads/{slug}` | Fetch a single thread with author enrichment |
-|| `PATCH` | `/v1/global-spaces/{space}/threads/{slug}` | Update thread body, status, and/or assignee; `assigned_to` must be a DEFT org member (validated server-side); auto-transitions status `open` ↔ `assigned`; revision recorded |
+| `PATCH` | `/v1/global-spaces/{space}/threads/{slug}` | Update thread body, status, and/or assignee; `assigned_to` must be a DEFT org member (validated server-side); auto-transitions status `open` ↔ `assigned`; revision recorded |
 | `GET` | `/v1/global-spaces/{space}/threads/{slug}/attachments` | List file attachments for a thread |
 | `POST` | `/v1/global-spaces/{space}/threads/{slug}/attachments` | Upload a file attachment to a thread |
 
@@ -374,8 +374,8 @@ The multi-entry ticket editor exposes a sub-resource API under `/v1/support/tick
 | `PATCH` | `/v1/support/tickets/{slug}/entries/{id}` | Update body of a mutable (draft, not yet published) entry |
 | `POST` | `/v1/support/tickets/{slug}/entries/{id}/publish` | Publish a draft entry (DEFT members or the draft's own author) |
 | `PATCH` | `/v1/support/tickets/{slug}/entries/{id}/deft-visibility` | Toggle DEFT-only visibility on an entry (DEFT members only) |
-|| `PATCH` | `/v1/support/tickets/{slug}/notifications` | Update the caller's notification preference for this ticket |
-|| `GET` | `/v1/support/deft-members` | List active DEFT org members with display name and email (DEFT-only) |
+| `PATCH` | `/v1/support/tickets/{slug}/notifications` | Update the caller's notification preference for this ticket |
+| `GET` | `/v1/support/deft-members` | List active DEFT org members with display name and email (DEFT-only) |
 
 ---
 
@@ -385,15 +385,15 @@ The multi-entry ticket editor exposes a sub-resource API under `/v1/support/tick
 |---|---|---|
 | `GET` | `/v1/orgs/{org}/channels/{type}` | Get channel config (`email` \| `voice` \| `chat`) |
 | `PUT` | `/v1/orgs/{org}/channels/{type}` | Upsert channel config (platform admin bypasses org-membership check) |
-|| `GET` | `/v1/orgs/{org}/channels/{type}/health` | Channel health check |
-|| `GET` | `/v1/orgs/{org}/channels/{type}/dlq` | List dead-letter queue events |
-|| `POST` | `/v1/orgs/{org}/channels/{type}/dlq/{id}/retry` | Retry a DLQ event |
-|| `POST` | `/v1/orgs/{org}/channels/{type}/dlq/{id}/dismiss` | Dismiss a DLQ event |
-|| `GET` | `/v1/orgs/{org}/channels/email/inboxes` | List email inboxes |
-|| `POST` | `/v1/orgs/{org}/channels/email/inboxes` | Create email inbox (IMAP credentials + routing action) |
-|| `PUT` | `/v1/orgs/{org}/channels/email/inboxes/{id}` | Update email inbox |
-|| `DELETE` | `/v1/orgs/{org}/channels/email/inboxes/{id}` | Delete email inbox |
-|| `GET` | `/v1/orgs/{org}/channels/voice/numbers` | List owned phone numbers |
+| `GET` | `/v1/orgs/{org}/channels/{type}/health` | Channel health check |
+| `GET` | `/v1/orgs/{org}/channels/{type}/dlq` | List dead-letter queue events |
+| `POST` | `/v1/orgs/{org}/channels/{type}/dlq/{id}/retry` | Retry a DLQ event |
+| `POST` | `/v1/orgs/{org}/channels/{type}/dlq/{id}/dismiss` | Dismiss a DLQ event |
+| `GET` | `/v1/orgs/{org}/channels/email/inboxes` | List email inboxes |
+| `POST` | `/v1/orgs/{org}/channels/email/inboxes` | Create email inbox (IMAP credentials + routing action) |
+| `PUT` | `/v1/orgs/{org}/channels/email/inboxes/{id}` | Update email inbox |
+| `DELETE` | `/v1/orgs/{org}/channels/email/inboxes/{id}` | Delete email inbox |
+| `GET` | `/v1/orgs/{org}/channels/voice/numbers` | List owned phone numbers |
 | `POST` | `/v1/orgs/{org}/channels/voice/numbers/search` | Search available numbers by area code / country |
 | `POST` | `/v1/orgs/{org}/channels/voice/numbers/purchase` | Purchase a phone number (confirmation required) |
 | `POST` | `/v1/chat/session` | Create anonymous chat session (JWT issued) |

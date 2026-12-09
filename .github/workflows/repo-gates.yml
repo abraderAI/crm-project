@@ -1,0 +1,72 @@
+name: Repo Gates
+
+# Zero-dependency fail-closed CI gates that run on EVERY pull request
+# (including docs-only PRs, which io-channels.yml does not cover)
+# and on pushes to main.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: ${{ format('{0}-{1}', github.workflow, github.event_name == 'pull_request' && github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: Fail-closed repo gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+
+      - name: Gate positive & negative self-tests
+        run: node --test scripts/gates/*.test.mjs
+
+      - name: Anti-Cheat Test Integrity Gate
+        run: node scripts/gates/test-integrity-gate.mjs
+
+      - name: Secret & Sandbox Security Gate
+        run: node scripts/gates/security-sandbox-gate.mjs
+
+      - name: Documentation & Diagram Hygiene Gate
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "${BASE_SHA}" ] && [ "${BASE_SHA}" != "0000000000000000000000000000000000000000" ]; then
+            node scripts/gates/doc-hygiene-gate.mjs --base "${BASE_SHA}"
+          else
+            node scripts/gates/doc-hygiene-gate.mjs
+          fi
+
+      - name: Code-PR x-brief Gate
+        if: ${{ github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/gates/xbrief-gate.mjs --base "${BASE_SHA}"
+
+      - name: Shared Golden Wire Contracts Gate (Node)
+        run: node scripts/gates/wire-contracts-gate.mjs
+
+      - name: Shared Golden Wire Contracts Gate (Go -race)
+        working-directory: api
+        run: go test -race -count=1 ./internal/contracts/...

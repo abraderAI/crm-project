@@ -181,13 +181,23 @@ export interface PaginatedResponse<T> {
   page_info: PageInfo;
 }
 
-/** RFC 7807 Problem Details error response. */
+/** Field-level validation error inside a ProblemDetail (Go apierrors.FieldError). */
+export interface ProblemFieldError {
+  field: string;
+  message: string;
+}
+
+/**
+ * RFC 7807 Problem Details error response (Go api/pkg/errors.ProblemDetail).
+ * Wire shape pinned by contracts/golden/problem-details.json.
+ */
 export interface ProblemDetail {
   type: string;
   title: string;
   status: number;
   detail?: string;
   instance?: string;
+  errors?: ProblemFieldError[];
 }
 
 /** File upload record. */

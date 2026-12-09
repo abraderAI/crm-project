@@ -1,0 +1,51 @@
+{
+  "contract": "api.list-response",
+  "version": 1,
+  "cases": [
+    {
+      "name": "first-page-has-more",
+      "payload": {
+        "data": [
+          {
+            "id": "0193a7c2-5b1e-7d40-9f3a-2c1e8b7d4a10",
+            "name": "Sales Pipeline",
+            "slug": "sales-pipeline"
+          },
+          {
+            "id": "0193a7c2-5b1e-7d40-9f3a-2c1e8b7d4a11",
+            "name": "Support Queue",
+            "slug": "support-queue"
+          }
+        ],
+        "page_info": {
+          "next_cursor": "Y3Vyc29yOjAxOTNhN2MyLTViMWUtN2Q0MC05ZjNhLTJjMWU4YjdkNGExMQ==",
+          "has_more": true
+        }
+      }
+    },
+    {
+      "name": "last-page-next-cursor-omitted",
+      "payload": {
+        "data": [
+          {
+            "id": "0193a7c2-5b1e-7d40-9f3a-2c1e8b7d4a12",
+            "name": "Archive",
+            "slug": "archive"
+          }
+        ],
+        "page_info": {
+          "has_more": false
+        }
+      }
+    },
+    {
+      "name": "empty-page",
+      "payload": {
+        "data": [],
+        "page_info": {
+          "has_more": false
+        }
+      }
+    }
+  ]
+}

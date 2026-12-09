@@ -227,7 +227,7 @@ test.describe("IO Channels: Widget Smoke Test @io-channels", () => {
     try {
       widgetCode = fs.readFileSync(widgetPath, "utf-8");
     } catch {
-      // If widget hasn't been built, skip with a clear message.
+      // skip-ok: widget bundle not built locally (run task widget:build first)
       test.skip(true, "widget/dist/widget.js not found — run `task widget:build` first");
       return;
     }

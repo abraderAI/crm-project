@@ -1,0 +1,15 @@
+---
+description: Route all CRM project source-code changes through AGENTS.md, the /coding workflow, docs/x-briefs/, task gates, and task check.
+alwaysApply: true
+---
+
+# CRM Project `/coding` Workflow & Fail-Closed Gates
+
+[`AGENTS.md`](../../AGENTS.md) is the single source of truth for the CRM project's repository rules, layout, and commands.
+
+For every source-code change, follow [`.agents/skills/coding/SKILL.md`](../../.agents/skills/coding/SKILL.md):
+
+1. **Plan & file an x-brief first:** Create `docs/x-briefs/XB-NNN-<slug>.md` (see [`docs/x-briefs/README.md`](../../docs/x-briefs/README.md) and [`docs/x-briefs/TEMPLATE.md`](../../docs/x-briefs/TEMPLATE.md)) with non-empty `## User Stories`, `## Acceptance Criteria`, and `## Pre-PR Review Log` before editing source code.
+2. **Write durable code + fail-closed tests:** No skipped/weakened tests, no swallowed errors, and keep `contracts/golden/` in sync when wire payloads change.
+3. **Run the 4-role Pre-PR Iterative Adversarial Review Loop:** Reviewer 1 -> Skeptic Challenger -> P0/P1 Bug Fixer -> Reviewer 2 (up to 10 cycles), recorded in the x-brief's `## Pre-PR Review Log`.
+4. **Run local gates before pushing:** Execute `task gates` and `task check`.

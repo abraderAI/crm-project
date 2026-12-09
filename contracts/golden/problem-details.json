@@ -1,0 +1,48 @@
+{
+  "contract": "rfc7807.problem-details",
+  "version": 1,
+  "cases": [
+    {
+      "name": "not-found",
+      "payload": {
+        "type": "https://httpstatuses.com/404",
+        "title": "Not Found",
+        "status": 404,
+        "detail": "board not found"
+      }
+    },
+    {
+      "name": "unauthorized-detail-omitted",
+      "payload": {
+        "type": "https://httpstatuses.com/401",
+        "title": "Unauthorized",
+        "status": 401
+      }
+    },
+    {
+      "name": "validation-error-with-field-errors",
+      "payload": {
+        "type": "https://httpstatuses.com/400",
+        "title": "Bad Request",
+        "status": 400,
+        "detail": "anon_session_id is required",
+        "errors": [
+          {
+            "field": "anon_session_id",
+            "message": "must not be empty"
+          }
+        ]
+      }
+    },
+    {
+      "name": "internal-error-with-instance",
+      "payload": {
+        "type": "https://httpstatuses.com/500",
+        "title": "Internal Server Error",
+        "status": 500,
+        "detail": "failed to process chat message",
+        "instance": "/v1/chat/message"
+      }
+    }
+  ]
+}
