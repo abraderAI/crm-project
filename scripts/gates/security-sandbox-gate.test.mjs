@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   isScannableSecurityPath,
+  looksBinary,
   runSecuritySandboxGate,
   scanFileSecurity,
 } from "./security-sandbox-gate.mjs";
@@ -87,7 +88,11 @@ describe("security-sandbox-gate", () => {
     ]) {
       assert.equal(isScannableSecurityPath(target), true, `expected ${target} to be scannable`);
     }
-    for (const skipped of ["package-lock.json", "web/pnpm-lock.yaml", "yarn.lock", "go.sum", "a/b.png", "c.mp4"]) {
+    // Extensions alone never skip a file (SLizard round 4); only lockfiles are path-skipped.
+    for (const ext of ["a/b.png", "c.mp4", "data/app.db", "firmware.bin", "doc.pdf"]) {
+      assert.equal(isScannableSecurityPath(ext), true, ext);
+    }
+    for (const skipped of ["package-lock.json", "web/pnpm-lock.yaml", "yarn.lock", "go.sum"]) {
       assert.equal(isScannableSecurityPath(skipped), false, `expected ${skipped} to be skipped`);
     }
 
@@ -285,6 +290,56 @@ describe("security-sandbox-gate", () => {
     for (const [src, file] of ok) {
       assert.deepEqual(scanFileSecurity(file, src), [], src);
     }
+  });
+
+  it("lexes regex literals and scheme:// URLs so neither hides later code (SLizard round 4)", () => {
+    const csp = `const policy = [${UNSAFE_EVAL}];`;
+    const frame = `el.sandbox = "${SCRIPTS} ${SAME_ORIGIN}";`;
+    for (const [hider, file] of [
+      ["const re = /a\\/*b/;", "web/src/a.ts"],
+      ["const re = /[/*]/g;", "web/src/b.ts"],
+      ["if (/^\\/\\*/.test(s)) n++;", "web/src/c.js"],
+      ["const q = /'/; const r = /\"/;", "web/src/d.ts"],
+      ["return /x\\/*/.exec(s);", "web/src/e.ts"],
+    ]) {
+      assert.deepEqual(rules(scanFileSecurity(file, [hider, csp].join("\n"))), ["csp-unsafe-eval"], hider);
+      assert.deepEqual(rules(scanFileSecurity(file, `${hider} ${frame}`)), ["iframe-sandbox-escape"], hider);
+    }
+    for (const [hider, file] of [
+      ["<p>Docs at https://example.dev/guide</p>", "web/src/Help.tsx"],
+      ["<p>Docs at https://example.dev/guide</p>", "public/help.html"],
+      ['background: url(https://cdn.example.dev/a.png);', "web/src/a.css"],
+    ]) {
+      assert.deepEqual(rules(scanFileSecurity(file, `${hider} <iframe sandbox="${SCRIPTS} ${SAME_ORIGIN}"></iframe>`)), ["iframe-sandbox-escape"], hider);
+    }
+    // Negative: division is not a regex, and real comments still hide their text.
+    assert.deepEqual(scanFileSecurity("web/src/f.ts", `const r = a / b; // mentions ${UNSAFE_EVAL}`), []);
+    assert.deepEqual(scanFileSecurity("web/src/g.ts", `const r = a / b / c; /* ${UNSAFE_EVAL} */`), []);
+    assert.deepEqual(scanFileSecurity("web/src/h.ts", `x = 1; // see https://x.dev and ${UNSAFE_EVAL}`), []);
+  });
+
+  it("detects binaries by content, not extension: text files with binary extensions are scanned (SLizard round 4)", () => {
+    withTmp("gate-sec-bin-", (tmp) => {
+      const secret = `token = "${LIVE_STRIPE}"\n`;
+      fs.mkdirSync(path.join(tmp, "data"));
+      fs.writeFileSync(path.join(tmp, "data/app.db"), secret); // text with a binary extension
+      fs.writeFileSync(path.join(tmp, "data/notes.pdf"), `%PDF-1.4 ${secret}`); // valid UTF-8
+      fs.writeFileSync(path.join(tmp, "data/firmware.bin"), secret);
+      // Real binaries: NUL bytes, or invalid UTF-8 under a binary extension.
+      fs.writeFileSync(path.join(tmp, "data/logo.png"), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]), Buffer.from(secret)]));
+      fs.writeFileSync(path.join(tmp, "data/scan.pdf"), Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.from([0xff, 0xfe, 0xc3, 0x28]), Buffer.from(secret)]));
+      const res = runSecuritySandboxGate(tmp, { config: testConfig() });
+      assert.deepEqual(res.findings.map((f) => [f.file, f.rule]).sort(), [
+        ["data/app.db", "live-secret-key"],
+        ["data/firmware.bin", "live-secret-key"],
+        ["data/notes.pdf", "live-secret-key"],
+      ]);
+    });
+    // A UTF-8 character split at the 8 KiB sniff boundary is not "invalid".
+    const head = Buffer.concat([Buffer.alloc(10, 0x61), Buffer.from("é").subarray(0, 1)]);
+    assert.equal(looksBinary(head, true, true), false);
+    assert.equal(looksBinary(head, true, false), true);
+    assert.equal(looksBinary(Buffer.from([0x61, 0]), false, false), true);
   });
 
   it("pairs sandbox tokens only within the window and reports each pairing line once (SLizard round 2: stale partner index)", () => {

@@ -495,4 +495,98 @@ describe("test-integrity-gate", () => {
       fs.rmSync(outside, { recursive: true, force: true });
     }
   });
+
+  it("parses node:test options as a balanced argument: multiline, nested, shorthand, quoted, options-first (SLizard round 4)", () => {
+    const flagged = [
+      'it("a",\n  { s^kip: true },\n  () => {});',
+      'it("a", {\n  timeout: 5,\n  s^kip: "flaky",\n}, () => {});',
+      'it("a", { timeout: 5, retry: { n: 1 }, s^kip: true }, () => {});',
+      'it(name("a"), { t^odo: true }, () => {});',
+      'it("a" + b, { o^nly: true }, () => {});',
+      "const s^kip = true;\nit(\"a\", { s^kip }, () => {});",
+      'it("a", { "s^kip": true }, () => {});',
+      "test({ s^kip: true }, () => {});",
+      'describe(\n  "suite",\n  {\n    s^kip: process.env.CI,\n  },\n  () => {},\n);',
+    ];
+    for (const src of flagged) {
+      const rulesFound = scanJsTestFile("scripts/x.test.mjs", js([src])).map((f) => f.rule);
+      assert.ok(rulesFound.includes("js-node-test-option-skip"), `${src} -> ${rulesFound}`);
+    }
+    const clean = [
+      'it("a", { s^kip: false }, () => {});',
+      'it("a", {\n  timeout: 5,\n  o^nly: false,\n}, () => {});',
+      'it("a", { timeout: 5 }, () => {});',
+      'it("a", { ...opts }, () => {});',
+      "expect(x).toEqual({ s^kip: true });",
+      "re.test({ s^kip: true });",
+      'it("a", () => { run({ s^kip: true }); });',
+    ];
+    for (const src of clean) {
+      assert.deepEqual(scanJsTestFile("scripts/x.test.mjs", js([src])), [], src);
+    }
+  });
+
+  it("is not blinded by regex literals containing comment or quote characters, or by unquoted URLs (SLizard round 4)", () => {
+    for (const hider of ["const re = /a\\/*b/;", "const re = /[/*]/g;", "const q = /'/;", "const el = <a>see https://x.dev/docs</a>;"]) {
+      const src = js([hider, 'it~skip("hidden", () => {});']);
+      assert.deepEqual(scanJsTestFile("web/src/a.test.tsx", src).map((f) => f.line), [2], hider);
+    }
+    // Negative: a real comment still hides its text; division is not a regex.
+    const realComment = js(["const n = a / b; // it~skip( in a comment", "/* it~only( */ const m = 1;"]);
+    assert.deepEqual(scanJsTestFile("web/src/b.test.ts", realComment), []);
+  });
+
+  it("detects Python skips split across lines, runtime skipTest / SkipTest, and bare skip imports (SLizard round 4)", () => {
+    const flagged = [
+      ["@pytest.mark.\\", "    skip(reason='x')", "def test_a():", "    pass"],
+      ["def test_a():", "    (pytest", "        .skip('later'))"],
+      ["@pytest.mark.skipif(", "    sys.platform == 'win32',", "    reason='x',", ")", "def test_a():", "    pass"],
+      ["class T(unittest.TestCase):", "    def test_a(self):", "        self.skipTest('x')"],
+      ["def test_a():", "    raise unittest.SkipTest('x')"],
+      ["from pytest import skip", "def test_a():", "    skip('x')"],
+      ["from unittest import TestCase, skipIf"],
+    ];
+    for (const lines of flagged) {
+      const found = scanPythonTestFile("tests/test_a.py", lines.join("\n"));
+      assert.equal(found.length, 1, `${lines.join(" / ")} -> ${JSON.stringify(found)}`);
+      assert.equal(found[0].rule, "python-test-skip");
+    }
+    // Annotated on the line before, or on a line the split match spans: allowed.
+    const ok = [
+      ["# skip-ok: needs GPU", "@pytest.mark.\\", "    skip(reason='gpu')", "def test_a():", "    pass"],
+      ["def test_a():", "    (pytest", "        .skip('gpu'))  # skip-ok: needs GPU"],
+      ["def test_skip_logic():", "    skipped = compute()", "    assert not skipped"],
+      ["# pytest.skip('x') in a comment", "def test_a():", "    pass"],
+    ];
+    for (const lines of ok) {
+      assert.deepEqual(scanPythonTestFile("tests/test_a.py", lines.join("\n")), [], lines.join(" / "));
+    }
+  });
+
+  it("lets only read-only git/gh queries feed a pipe that ends in || true (SLizard round 4: mutating pipe sources)", () => {
+    const run = (cmd) => scanCiConfigFile(".github/workflows/ci.yml", `      - run: ${cmd}`).map((f) => f.rule);
+    for (const bad of [
+      "git push origin HEAD | grep -q done || true",
+      "git -c user.name=x commit -m y | cat || true",
+      "gh pr merge 12 --squash | grep merged || true",
+      "gh release create v1 | tail -1 || true",
+      "gh api -X POST repos/o/r/labels -f name=x | grep id || true",
+      "gh api repos/o/r/issues --field title=x | grep id || true",
+      "sed -i s/a/b/ f.txt | grep b || true",
+      "find . -name '*.tmp' -delete | grep x || true",
+      "npm test | grep ok || true",
+    ]) {
+      assert.deepEqual(run(bad), ["ci-swallowed-exit"], bad);
+    }
+    for (const good of [
+      "git log --oneline origin/main..HEAD | grep -q fixup || true",
+      "git diff --name-only HEAD~1 | grep -E '\\.md$' || true",
+      "git -C sub rev-parse HEAD | cut -c1-7 | grep x || true",
+      "gh pr view 12 --json labels | grep -q bug || true",
+      "gh api repos/o/r/pulls/12 | grep -q merged || true",
+      "find . -name '*.md' | grep docs || true",
+    ]) {
+      assert.deepEqual(run(good), [], good);
+    }
+  });
 });

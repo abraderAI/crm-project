@@ -7,7 +7,8 @@
  *    ENCRYPTED / OPENSSH / PGP blocks, live deft_live_, Stripe/Clerk sk_live_,
  *    GitHub ghp_/github_pat_, AWS AKIA, Slack xox*) in EVERY text file of the
  *    repo, whatever its extension or name (e.g. credentials.ini, config.txt,
- *    main.rs, App.vue). Binary files (NUL byte in the first 8 KiB) and lockfiles
+ *    main.rs, App.vue, or a text file named *.db / *.png). Binary files, recognized by
+ *    content (NUL byte, or non-UTF-8 head for usually-binary extensions), and lockfiles
  *    are the only exclusions. Deterministic dummy placeholders are distinguished
  *    from real secrets, and multiple tokens on the same line are all checked.
  * 2. Strict iframe sandbox & CSP security rules in non-test, non-doc source:
@@ -32,7 +33,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { configErrorFinding, loadGatesConfig, resolveExplicitTarget, walkRepoFiles } from "./gates-common.mjs";
+import {
+  configErrorFinding,
+  loadGatesConfig,
+  resolveExplicitTarget,
+  stripCodeCommentsLine,
+  walkRepoFiles,
+} from "./gates-common.mjs";
 
 // Lockfiles hold integrity hashes, not secrets; they are the only text files never scanned.
 const LOCKFILE_BASENAMES = new Set([
@@ -47,8 +54,10 @@ const LOCKFILE_BASENAMES = new Set([
   "uv.lock",
 ]);
 
-// Known binary formats, skipped by extension before reading. Anything else is read and
-// skipped only if it contains a NUL byte in its first 8 KiB.
+// Binary detection is by content, never by extension alone (SLizard round 4): every file
+// is sniffed. A file is binary when its first 8 KiB holds a NUL byte, or when it has one of
+// these usually-binary extensions and its first 8 KiB is not valid UTF-8 (e.g. a PDF with
+// binary streams). So a text `.db`, `.bin`, `.pdf`, or `.png` holding a secret is scanned.
 const BINARY_EXT_RE =
   /\.(?:png|jpe?g|gif|webp|avif|ico|icns|bmp|tiff?|psd|mp4|m4v|mov|webm|mkv|avi|mp3|m4a|wav|ogg|oga|flac|aac|opus|pdf|zip|gz|tgz|bz2|xz|zst|7z|rar|jar|war|woff2?|ttf|otf|eot|wasm|so|dylib|dll|exe|bin|o|a|class|pyc|sqlite3?|db|db-shm|db-wal|glb|onnx|pt|safetensors)$/i;
 const BINARY_SNIFF_BYTES = 8192;
@@ -129,119 +138,15 @@ function isLockfile(normRel) {
 }
 
 /**
- * Return true if `relPath` is a candidate for scanning (every non-lockfile, non-binary-extension
- * path). Content-based binary detection happens when the file is read.
+ * Return true if `relPath` is a candidate for scanning: every path except lockfiles.
+ * Binary files are recognized by content when read (see readTextOrNull).
  * @param {string} relPath
  */
 export function isScannableSecurityPath(relPath) {
   const norm = path.posix.normalize(relPath.replace(/\\/g, "/"));
-  return !isLockfile(norm) && !BINARY_EXT_RE.test(norm);
+  return !isLockfile(norm);
 }
 
-/**
- * Strip JS/TS/CSS/HTML-style inline `/* ... *\/` and `// ...` comments from a single line
- * while tracking multi-line block comments (`state.inBlockComment`), JS/TS multi-line
- * template literals (`state.inTemplate`), and Go raw backtick strings (`state.inRawBacktick`).
- * Unlike naive line-skipping, inline `/* comment *\/ code()` preserves `code()`, and
- * template/string characters are emitted verbatim so `<iframe sandbox="...">` inside
- * template strings is still scanned while `/api/*` never opens a fake block comment.
- * @param {string} line
- * Comment text seen on the line is appended to `state.comment` (the caller resets it per
- * line), so annotations are honored only inside real comments.
- * @param {{ inBlockComment: boolean, inTemplate: boolean, inRawBacktick: boolean, comment: string }} state
- * @param {{ allowMarkupApostrophe: boolean, allowJsTemplate: boolean, allowGoRawBacktick: boolean }} opts
- */
-function stripCodeCommentsLine(line, state, opts) {
-  let out = "";
-  let quote = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    const next = line[i + 1];
-
-    if (state.inBlockComment) {
-      if (ch === "*" && next === "/") {
-        state.inBlockComment = false;
-        out += " ";
-        state.comment += "*/";
-        i += 1;
-      } else {
-        state.comment += ch;
-      }
-      continue;
-    }
-
-    if (state.inRawBacktick) {
-      out += ch;
-      if (ch === "`") {
-        state.inRawBacktick = false;
-      }
-      continue;
-    }
-
-    if (state.inTemplate) {
-      out += ch;
-      if (ch === "\\" && i + 1 < line.length) {
-        out += line[i + 1];
-        i += 1;
-      } else if (ch === "`") {
-        state.inTemplate = false;
-      }
-      continue;
-    }
-
-    if (quote) {
-      out += ch;
-      if (ch === "\\" && i + 1 < line.length) {
-        out += line[i + 1];
-        i += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      quote = ch;
-      out += ch;
-      continue;
-    }
-    if (ch === "`") {
-      if (opts.allowGoRawBacktick) {
-        state.inRawBacktick = true;
-      } else if (opts.allowJsTemplate) {
-        state.inTemplate = true;
-      } else {
-        quote = "`";
-      }
-      out += ch;
-      continue;
-    }
-    if (ch === "'") {
-      // Avoid treating English contractions in JSX/HTML text (e.g. "Don't") as string starts.
-      const prev = i > 0 ? line[i - 1] : "";
-      if (!opts.allowMarkupApostrophe || !/[A-Za-z0-9]/.test(prev)) {
-        quote = ch;
-      }
-      out += ch;
-      continue;
-    }
-
-    if (ch === "/" && next === "/") {
-      state.comment += line.slice(i);
-      break;
-    }
-    if (ch === "/" && next === "*") {
-      state.inBlockComment = true;
-      out += " ";
-      state.comment += "/*";
-      i += 1;
-      continue;
-    }
-
-    out += ch;
-  }
-  return out;
-}
 
 /**
  * Return the comment text of a line outside string literals: `<!-- ... -->` segments and,
@@ -351,6 +256,8 @@ export function scanFileSecurity(relPath, content, opts = {}) {
     allowMarkupApostrophe: MARKUP_EXT_RE.test(normRel),
     allowJsTemplate: JS_TEMPLATE_EXT_RE.test(normRel),
     allowGoRawBacktick: /\.go$/i.test(normRel),
+    // JS regex literals (also in inline <script> of HTML): `/[/*]/` is not a comment.
+    allowRegexLiteral: JS_TEMPLATE_EXT_RE.test(normRel) || /\.html?$/i.test(normRel),
   };
 
   const lines = content.split(/\r?\n/);
@@ -462,14 +369,53 @@ export function scanFileSecurity(relPath, content, opts = {}) {
   return findings;
 }
 
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+
 /**
- * Read a file as UTF-8 text, or return null if it is binary (NUL byte in the first 8 KiB).
- * @param {string} fullPath
+ * True when the leading bytes look binary: a NUL byte, or (for a usually-binary extension)
+ * bytes that are not valid UTF-8. A multi-byte character cut at the sniff boundary is fine.
+ * @param {Buffer} head
+ * @param {boolean} binaryExt
+ * @param {boolean} truncated
  */
-function readTextOrNull(fullPath) {
-  const buf = fs.readFileSync(fullPath);
-  if (buf.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return null;
-  return buf.toString("utf8");
+export function looksBinary(head, binaryExt, truncated) {
+  if (head.includes(0)) return true;
+  if (!binaryExt) return false;
+  let end = head.length;
+  if (truncated) {
+    // Back off up to 3 bytes so a split UTF-8 sequence at the boundary is not "invalid".
+    let k = end - 1;
+    while (k >= 0 && end - k <= 3 && (head[k] & 0xc0) === 0x80) k -= 1;
+    if (k >= 0 && head[k] >= 0xc0) end = k;
+  }
+  try {
+    STRICT_UTF8.decode(head.subarray(0, end));
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Read a file as UTF-8 text, or return null if it is binary. Only the first 8 KiB is read
+ * to decide, so large media files are never loaded whole.
+ * @param {string} fullPath
+ * @param {string} normRel
+ */
+function readTextOrNull(fullPath, normRel) {
+  const fd = fs.openSync(fullPath, "r");
+  let head;
+  let size;
+  try {
+    size = fs.fstatSync(fd).size;
+    head = Buffer.alloc(Math.min(size, BINARY_SNIFF_BYTES));
+    const n = fs.readSync(fd, head, 0, head.length, 0);
+    head = head.subarray(0, n);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (looksBinary(head, BINARY_EXT_RE.test(normRel), size > head.length)) return null;
+  return fs.readFileSync(fullPath, "utf8");
 }
 
 /**
@@ -507,7 +453,7 @@ export function runSecuritySandboxGate(rootDir, options = {}) {
 
     let content;
     try {
-      content = readTextOrNull(fullPath);
+      content = readTextOrNull(fullPath, normRel);
     } catch (err) {
       findings.push({
         file: normRel,
