@@ -532,12 +532,47 @@ describe("xbrief-gate", () => {
     }
   });
 
+  it("fails closed with git-log-failed when commit messages cannot be read, and names a shallow checkout (SLizard round 4)", () => {
+    const { tmp, git } = initTempGitRepo();
+    try {
+      fs.mkdirSync(path.join(tmp, "docs/x-briefs"), { recursive: true });
+      fs.writeFileSync(path.join(tmp, "docs/x-briefs/XB-001-example.md"), VALID_BRIEF);
+      // Explicit files with an unusable base: the commit-log lookup fails, and that is a
+      // finding, never a silent "no references".
+      const res = run(tmp, { changedFiles: ["web/a.ts"], baseRef: "origin/nope", prBody: "X-Brief: XB-001" });
+      assert.equal(res.ok, false);
+      assert.deepEqual(res.findings.map((f) => f.rule), ["git-log-failed"]);
+      assert.match(res.findings[0].message, /origin\/nope\.\.HEAD/);
+      // Negative: a readable log with no references does not produce git-log-failed.
+      const fine = run(tmp, { changedFiles: ["web/a.ts"], baseRef: "origin/main", prBody: "X-Brief: XB-001" });
+      assert.equal(fine.ok, true, JSON.stringify(fine.findings));
+
+      // A shallow clone whose base commit is missing gets the shallow hint.
+      git(["commit", "-q", "--allow-empty", "-m", "second"]);
+      git(["commit", "-q", "--allow-empty", "-m", "third"]);
+      const shallow = fs.mkdtempSync(path.join(os.tmpdir(), "gate-xb-shallow-"));
+      try {
+        execFileSync("git", ["clone", "-q", "--depth", "1", `file://${tmp}`, shallow], { stdio: "ignore" });
+        const sres = runXbriefGate(shallow, { config: CONFIG, baseRef: "HEAD~2" });
+        assert.equal(sres.findings[0].rule, "git-base-missing");
+        assert.match(sres.findings[0].message, /shallow/);
+      } finally {
+        fs.rmSync(shallow, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("fails closed on a missing base ref, a subdirectory root, and an empty diff; counts renames and non-ASCII paths (SLizard: git base / deleted-file handling)", () => {
     const { tmp, git } = initTempGitRepo();
     try {
       const missingBase = run(tmp, { baseRef: "origin/does-not-exist" });
       assert.equal(missingBase.ok, false);
       assert.equal(missingBase.findings[0].rule, "git-base-missing");
+      // Actionable (SLizard round 4): says how to get the base locally and in CI.
+      assert.match(missingBase.findings[0].message, /git fetch origin main/);
+      assert.match(missingBase.findings[0].message, /fetch-depth: 0/);
 
       // Clean tree at the base: nothing changed -> fail closed, not docs-only.
       const empty = run(tmp, { baseRef: "origin/main" });

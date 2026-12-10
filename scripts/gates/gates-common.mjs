@@ -377,3 +377,159 @@ export function resolveExplicitTarget(rootDir, f) {
   }
   return { fullPath, relPath };
 }
+
+// --- Shared C-style lexer (security-sandbox + test-integrity) -------------------------
+
+// A `/` starts a regex literal (not division) after one of these characters or keywords.
+const REGEX_PRECEDER_RE = /[(,=:[!&|?{};+\-*%<>~^]$/;
+const REGEX_KEYWORD_RE = /(?:^|[^\w$.])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
+// `scheme://` (http://, https://, ws://, file://) is a URL, not a `//` comment.
+const URL_SCHEME_BEFORE_RE = /(?:^|[^A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:$/;
+
+/**
+ * If `line[start]` opens a regex literal, return the index just past it (flags included),
+ * else -1. A literal must close on the same line, outside a character class.
+ * @param {string} line
+ * @param {number} start
+ */
+function regexLiteralEnd(line, start) {
+  let inClass = false;
+  for (let j = start + 1; j < line.length; j += 1) {
+    const c = line[j];
+    if (c === "\\") {
+      j += 1;
+      continue;
+    }
+    if (inClass) {
+      if (c === "]") inClass = false;
+      continue;
+    }
+    if (c === "[") inClass = true;
+    else if (c === "/") {
+      if (j === start + 1) return -1; // `//` is a comment, never an empty regex
+      let k = j + 1;
+      while (k < line.length && /[a-z]/i.test(line[k])) k += 1;
+      return k;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Strip C-style `//` and `/* ... *\/` comments from one line, carrying multi-line state.
+ *
+ * Tracks block comments (`state.inBlockComment`), JS template literals (`state.inTemplate`),
+ * Go raw strings (`state.inRawBacktick`), quoted strings, and (with `allowRegexLiteral`) JS
+ * regex literals, so `/[/*]/` or `/a\/*b/` never opens a fake block comment and a `'` in a
+ * regex never opens a string (SLizard round 4). `scheme://` URLs (e.g. unquoted `https://`
+ * in markup text) are not comments. Code and string characters are emitted verbatim; each
+ * comment becomes one space. Comment text is appended to `state.comment` (callers reset it
+ * per line) so annotations can be required to sit in real comments.
+ * @param {string} line
+ * @param {{ inBlockComment: boolean, inTemplate: boolean, inRawBacktick: boolean, comment?: string, prevCode?: string }} state
+ * @param {{ allowMarkupApostrophe?: boolean, allowJsTemplate?: boolean, allowGoRawBacktick?: boolean, allowRegexLiteral?: boolean }} opts
+ * @returns {string}
+ */
+export function stripCodeCommentsLine(line, state, opts) {
+  if (typeof state.comment !== "string") state.comment = "";
+  if (typeof state.prevCode !== "string") state.prevCode = "";
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    const next = line[i + 1];
+
+    if (state.inBlockComment) {
+      if (ch === "*" && next === "/") {
+        state.inBlockComment = false;
+        out += " ";
+        state.comment += "*/";
+        i += 1;
+      } else {
+        state.comment += ch;
+      }
+      continue;
+    }
+
+    if (state.inRawBacktick) {
+      out += ch;
+      if (ch === "`") state.inRawBacktick = false;
+      continue;
+    }
+
+    if (state.inTemplate) {
+      out += ch;
+      if (ch === "\\" && i + 1 < line.length) {
+        out += line[i + 1];
+        i += 1;
+      } else if (ch === "`") {
+        state.inTemplate = false;
+      }
+      continue;
+    }
+
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < line.length) {
+        out += line[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "`") {
+      if (opts.allowGoRawBacktick) state.inRawBacktick = true;
+      else if (opts.allowJsTemplate) state.inTemplate = true;
+      else quote = "`";
+      out += ch;
+      continue;
+    }
+    if (ch === "'") {
+      // Avoid treating English contractions in JSX/HTML text (e.g. "Don't") as string starts.
+      const prev = i > 0 ? line[i - 1] : "";
+      if (!opts.allowMarkupApostrophe || !/[A-Za-z0-9]/.test(prev)) quote = ch;
+      out += ch;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      if (URL_SCHEME_BEFORE_RE.test(line.slice(0, i))) {
+        out += "//";
+        i += 1;
+        continue;
+      }
+      state.comment += line.slice(i);
+      break;
+    }
+    if (ch === "/" && next === "*") {
+      state.inBlockComment = true;
+      out += " ";
+      state.comment += "/*";
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && opts.allowRegexLiteral) {
+      const before = `${state.prevCode} ${out}`.trimEnd();
+      if (before === "" || REGEX_PRECEDER_RE.test(before) || REGEX_KEYWORD_RE.test(before)) {
+        const end = regexLiteralEnd(line, i);
+        if (end !== -1) {
+          out += line.slice(i, end);
+          i = end - 1;
+          continue;
+        }
+      }
+    }
+
+    out += ch;
+  }
+  const trimmed = out.trim();
+  if (trimmed) state.prevCode = trimmed.slice(-16);
+  return out;
+}

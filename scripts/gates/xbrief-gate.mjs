@@ -429,10 +429,7 @@ function getGitChangedFiles(rootDir, baseRef) {
   try {
     git(rootDir, ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`]);
   } catch {
-    return fail(
-      "git-base-missing",
-      `Fail-closed: base ref '${baseRef}' does not resolve to a commit (in CI fetch it, e.g. actions/checkout with fetch-depth: 0)`,
-    );
+    return fail("git-base-missing", `Fail-closed: base ref '${baseRef}' does not resolve to a commit. ${baseRefHint(rootDir)}`);
   }
   const files = new Set();
   try {
@@ -444,28 +441,52 @@ function getGitChangedFiles(rootDir, baseRef) {
   } catch (err) {
     return fail(
       "git-diff-failed",
-      `Fail-closed: unable to compute changed files against '${baseRef}': ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`,
+      `Fail-closed: unable to compute changed files against '${baseRef}': ${err instanceof Error ? err.message.split("\n")[0] : String(err)}. ${baseRefHint(rootDir)}`,
     );
   }
   return { files: [...files] };
 }
 
 /**
- * Commit subjects and bodies on the branch (`base..HEAD`). On a git error this returns no
- * commits, which can only remove reference candidates (never add one).
- * @returns {Array<{ subject: string, body: string }>}
+ * Commit subjects and bodies on the branch (`base..HEAD`). Fails closed (SLizard round 4):
+ * a git error is returned as `{ error }` so the gate reports it instead of silently
+ * treating the commits as carrying no references.
+ * @returns {{ commits: Array<{ subject: string, body: string }> } | { error: string }}
  */
 function getGitCommits(rootDir, baseRef) {
   let out;
   try {
     out = git(rootDir, ["log", "-z", "--format=%s%x1f%b", `${baseRef}..HEAD`]);
-  } catch {
-    return [];
+  } catch (err) {
+    return { error: err instanceof Error ? err.message.split("\n")[0] : String(err) };
   }
-  return splitNul(out).map((rec) => {
-    const [subject, body = ""] = rec.split("\x1f");
-    return { subject: subject.trim(), body };
-  });
+  return {
+    commits: splitNul(out).map((rec) => {
+      const [subject, body = ""] = rec.split("\x1f");
+      return { subject: subject.trim(), body };
+    }),
+  };
+}
+
+/**
+ * An actionable hint for a base ref that cannot be used: shallow clones and missing
+ * remote-tracking refs are the usual causes.
+ * @param {string} rootDir
+ */
+function baseRefHint(rootDir) {
+  let shallow = false;
+  try {
+    shallow = git(rootDir, ["rev-parse", "--is-shallow-repository"]).trim() === "true";
+  } catch {
+    // Older git without --is-shallow-repository: no shallow hint.
+  }
+  return [
+    shallow ? "This checkout is shallow, so the base commit or the merge base is missing." : "",
+    "Locally: `git fetch origin main` (or pass --base <ref>).",
+    "In CI: actions/checkout with `fetch-depth: 0` and `--base \"$BASE_SHA\"` (the PR base SHA).",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**
@@ -519,7 +540,20 @@ export function runXbriefGate(rootDir, options = {}) {
   // Also resolve intentional XB-NNN references (title/subject group or prefix, body trailer)
   // from the PR title/body and the branch's commit messages. Passing mentions do not count.
   const refIds = new Set(extractIntentionalXbriefRefs(options.prTitle || "", options.prBody || ""));
-  const commits = resolvedBaseRef ? getGitCommits(rootDir, resolvedBaseRef) : [];
+  let commits = [];
+  if (resolvedBaseRef) {
+    const log = getGitCommits(rootDir, resolvedBaseRef);
+    if (log.error) {
+      return failed([
+        {
+          file: ".",
+          rule: "git-log-failed",
+          message: `Fail-closed: unable to read commit messages in '${resolvedBaseRef}..HEAD' for x-brief references: ${log.error}. ${baseRefHint(rootDir)}`,
+        },
+      ]);
+    }
+    commits = log.commits;
+  }
   for (const { subject, body } of commits) {
     for (const id of extractIntentionalXbriefRefs(subject, body)) refIds.add(id);
   }

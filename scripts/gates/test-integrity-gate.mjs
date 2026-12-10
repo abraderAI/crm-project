@@ -46,7 +46,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { configErrorFinding, loadGatesConfig, resolveExplicitTarget, walkRepoFiles } from "./gates-common.mjs";
+import {
+  configErrorFinding,
+  loadGatesConfig,
+  resolveExplicitTarget,
+  stripCodeCommentsLine,
+  walkRepoFiles,
+} from "./gates-common.mjs";
 
 const JS_TEST_FILE_RE =
   /(?:^|\/)(?:__tests__\/.*\.(?:[cm]?[jt]sx?)|.*\.(?:test|spec)\.(?:[cm]?[jt]sx?))$/;
@@ -88,11 +94,6 @@ const JS_ALWAYS_FORBIDDEN_PATTERNS = [
     message: "Skipped or focused JS/TS test (xit/xdescribe/xtest/fit/fdescribe) is forbidden",
   },
   {
-    name: "js-node-test-option-skip",
-    re: /\b(?:describe|it|test|suite)\s*\(\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|[A-Za-z_$][\w$.]*)\s*,\s*\{[^{}]*?\b(?:skip|todo|only)\s*:(?!\s*false\b)/,
-    message: "node:test option skip/todo/only ({ skip: ... }) is forbidden",
-  },
-  {
     name: "js-context-skip",
     re: /\bt\s*\.\s*(?:skip|todo)\s*\(/,
     message: "Runtime test skip (t.skip() / t.todo()) is forbidden",
@@ -100,6 +101,32 @@ const JS_ALWAYS_FORBIDDEN_PATTERNS = [
 ];
 
 const PLAYWRIGHT_TEST_SKIP_OPEN_RE = /\btest\s*\.\s*skip\s*\(/g;
+
+// node:test calls whose options object may carry skip/todo/only (SLizard round 4: the
+// options are parsed as a balanced argument, not matched by a single-line-ish regex).
+const NODE_TEST_CALL_OPEN_RE = /(?<![.\w$])(?:describe|it|test|suite)\s*\(/g;
+const NODE_TEST_OPTION_KEYS = new Set(["skip", "todo", "only"]);
+
+/**
+ * Return the enabled skip/todo/only key of an object-literal argument, or null. Handles
+ * nested values, quoted keys, and shorthand (`{ skip }`); `key: false` is allowed. A spread
+ * (`...opts`) cannot be resolved statically and is ignored.
+ * @param {string} arg
+ */
+function enabledNodeTestOption(arg) {
+  const t = arg.trim();
+  if (!t.startsWith("{") || !t.endsWith("}")) return null;
+  for (const entry of splitTopLevelArgs(t.slice(1, -1))) {
+    const m = /^(?:(["'`])([^"'`]*)\1|([A-Za-z_$][\w$]*))\s*(?::\s*([\s\S]*))?$/.exec(entry.trim());
+    if (!m) continue;
+    const key = m[2] ?? m[3];
+    if (!NODE_TEST_OPTION_KEYS.has(key)) continue;
+    const value = m[4];
+    if (value === undefined) return key; // shorthand `{ skip }`
+    if (value.trim() !== "false") return key;
+  }
+  return null;
+}
 // An env/browser guard must be able to evaluate to false (SLizard round 2): a specific
 // environment variable (`process.env.X`, `process.env["X"]`), not the always-defined
 // `process.env` object; `browserName` only inside a comparison or `.includes(...)`, since a
@@ -121,8 +148,23 @@ const GO_SKIP_OPEN_RE = /(?:[a-zA-Z_][a-zA-Z0-9_]*|\))\s*\.\s*(Skip|Skipf|SkipNo
 const GO_JUSTIFIED_MSG_RE =
   /(?:not set|not installed|not available|unavailable|TEST_DATABASE_URL|GMAIL_|postgres|docker|credentials|ci-only|linux only|macos only|windows only)/i;
 
-const PY_SKIP_RE =
-  /(?:@\s*unittest\.skip(?:If|Unless)?\b|\bpytest\.mark\.skip(?:if)?\b|\bpytest\.skip\s*\()/;
+// Python skips, matched over the whole comment/docstring-stripped file with backslash
+// continuations joined, so a dotted name or call split across lines inside brackets
+// (`@pytest.mark\\n    .skip(...)`, `pytest.skip\\n(...)`) is still one match (SLizard round 4).
+// Also covers unittest's runtime `self.skipTest(...)` / `raise SkipTest`, and importing the
+// skip helpers under bare names (`from pytest import skip`), which would hide later calls.
+const PY_SKIP_RE = new RegExp(
+  [
+    String.raw`@\s*unittest\s*\.\s*skip(?:If|Unless)?\b`,
+    String.raw`\bpytest\s*\.\s*mark\s*\.\s*skip(?:if)?\b`,
+    String.raw`\bpytest\s*\.\s*skip\s*\(`,
+    String.raw`\.\s*skipTest\s*\(`,
+    String.raw`\bSkipTest\s*\(`,
+    String.raw`\braise\s+(?:unittest\s*\.\s*)?SkipTest\b`,
+    String.raw`\bfrom\s+(?:pytest|unittest)\s+import\s+[^\n]*\b(?:skip|skipIf|skipUnless|SkipTest)\b`,
+  ].join("|"),
+  "g",
+);
 const PY_SKIP_OK_COMMENT_RE = /#\s*skip-ok:\s*\S+/i;
 
 const CI_CONTINUE_ON_ERROR_RE = /^\s*(?:-\s*)?continue-on-error\s*:\s*["']?true["']?(?:\s|$|#)/i;
@@ -142,8 +184,6 @@ const SAFE_PIPE_FILTER_CMDS = new Set([
   "awk",
   "echo",
   "printf",
-  "git",
-  "gh",
   "ls",
   "find",
   "wc",
@@ -151,97 +191,21 @@ const SAFE_PIPE_FILTER_CMDS = new Set([
 ]);
 
 /**
- * Strip `//` and `/* ... *\/` comments across lines while respecting string literals
- * (`"..."`, `'...'`, `` `...` ``) and preserving line count.
+ * Strip `//` and `/* ... *\/` comments across lines with the shared lexer (strings,
+ * templates, regex literals, and `scheme://` URLs respected), preserving line count.
  * @param {string} content
- * @param {{ rawBackticks?: boolean }} [opts]
+ * @param {{ rawBackticks?: boolean }} [opts] Go raw strings instead of JS templates/regexes
  * @returns {string[]}
  */
 function stripSlashCommentsLines(content, opts = {}) {
-  const rawLines = content.split(/\r?\n/);
-  const outLines = [];
-  let inBlockComment = false;
-  let inRawBacktick = false;
-  let inTemplate = false;
-
-  for (const line of rawLines) {
-    let out = "";
-    let quote = null;
-
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i];
-      const next = line[i + 1];
-
-      if (inBlockComment) {
-        if (ch === "*" && next === "/") {
-          inBlockComment = false;
-          out += " ";
-          i += 1;
-        }
-        continue;
-      }
-
-      if (inRawBacktick) {
-        out += ch;
-        if (ch === "`") {
-          inRawBacktick = false;
-        }
-        continue;
-      }
-
-      if (inTemplate) {
-        out += ch;
-        if (ch === "\\" && i + 1 < line.length) {
-          out += line[i + 1];
-          i += 1;
-        } else if (ch === "`") {
-          inTemplate = false;
-        }
-        continue;
-      }
-
-      if (quote) {
-        out += ch;
-        if (ch === "\\" && i + 1 < line.length) {
-          out += line[i + 1];
-          i += 1;
-        } else if (ch === quote) {
-          quote = null;
-        }
-        continue;
-      }
-
-      if (ch === '"' || ch === "'") {
-        quote = ch;
-        out += ch;
-        continue;
-      }
-      if (ch === "`") {
-        if (opts.rawBackticks) {
-          inRawBacktick = true;
-        } else {
-          inTemplate = true;
-        }
-        out += ch;
-        continue;
-      }
-
-      if (ch === "/" && next === "/") {
-        break;
-      }
-      if (ch === "/" && next === "*") {
-        inBlockComment = true;
-        out += " ";
-        i += 1;
-        continue;
-      }
-
-      out += ch;
-    }
-
-    outLines.push(out);
-  }
-  return outLines;
+  const state = { inBlockComment: false, inTemplate: false, inRawBacktick: false };
+  const lexOpts = {
+    allowMarkupApostrophe: false,
+    allowJsTemplate: !opts.rawBackticks,
+    allowGoRawBacktick: Boolean(opts.rawBackticks),
+    allowRegexLiteral: !opts.rawBackticks,
+  };
+  return content.split(/\r?\n/).map((line) => stripCodeCommentsLine(line, state, lexOpts));
 }
 
 /**
@@ -417,6 +381,34 @@ function hasUnquotedLogicalOrSeq(str) {
   return false;
 }
 
+// git / gh may feed a pipe only with read-only subcommands (SLizard round 4): a mutating
+// `git push | grep -q x || true` or `gh pr merge | ... || true` would swallow the failure.
+const READ_ONLY_GIT_RE =
+  /^git\s+(?:(?:-C\s+\S+|-c\s+\S+|--no-pager)\s+)*(?:log|diff|show|status|rev-parse|rev-list|ls-files|ls-tree|ls-remote|describe|name-rev|cat-file|merge-base|blame|shortlog|grep|config\s+--get(?:-all|-regexp)?|branch\s+(?:--list|-a|-r|--show-current|--contains)|tag\s+(?:--list|-l|--contains|--points-at))(?:\s|$)/;
+const READ_ONLY_GH_RE =
+  /^gh\s+(?:(?:pr|issue|release|run|repo|workflow|label)\s+(?:view|list|diff|checks|status)|search\s+\S+|auth\s+status)(?:\s|$)/;
+// `gh api` reads only with GET and no request fields.
+const GH_API_WRITE_RE = /\s(?:-X|--method)(?:\s+|=)(?!GET\b)|\s(?:-f|-F|--field|--raw-field|--input)(?:\s|=)/;
+
+/**
+ * True if a pipe segment that feeds another command is a read-only filter or query.
+ * @param {string} seg
+ */
+function isReadOnlyPipeSource(seg) {
+  const t = seg.trim();
+  const firstWord = t.split(/\s+/)[0];
+  if (firstWord === "git") return READ_ONLY_GIT_RE.test(t);
+  if (firstWord === "gh") {
+    if (/^gh\s+api(?:\s|$)/.test(t)) return !GH_API_WRITE_RE.test(` ${t}`);
+    return READ_ONLY_GH_RE.test(t);
+  }
+  if (!SAFE_PIPE_FILTER_CMDS.has(firstWord)) return false;
+  if (firstWord === "sed" && /\s-(?:[A-Za-z]*i|-in-place)\b/.test(t)) return false;
+  if (firstWord === "find" && /\s-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(t)) return false;
+  if (firstWord === "awk" && /\bsystem\s*\(|>\s*"/.test(t)) return false;
+  return true;
+}
+
 /**
  * Strictly verify that a `|| true` usage is an anchored safe non-test utility
  * query in the final command segment with NO `&&` or `;` chaining.
@@ -448,10 +440,7 @@ function isSafeCiUtilityOrTrue(codeOnly) {
 
   // If piped, ensure all preceding segments are safe read-only filter utilities (never `npm test | grep ... || true`)
   for (let i = 0; i < pipeSegments.length - 1; i += 1) {
-    const firstWord = pipeSegments[i].split(/\s+/)[0];
-    if (!SAFE_PIPE_FILTER_CMDS.has(firstWord)) {
-      return false;
-    }
+    if (!isReadOnlyPipeSource(pipeSegments[i])) return false;
   }
 
   // Command-position anchored checks on the final segment ONLY:
@@ -612,6 +601,19 @@ export function scanJsTestFile(relPath, content) {
     }
   }
 
+  NODE_TEST_CALL_OPEN_RE.lastIndex = 0;
+  for (const m of codeText.matchAll(NODE_TEST_CALL_OPEN_RE)) {
+    const openParen = offsetToLineCol(lineStarts, m.index + m[0].length - 1);
+    const args = splitTopLevelArgs(extractCallArgs(codeLines, openParen.line, openParen.col));
+    if (args.some((a) => enabledNodeTestOption(a) !== null)) {
+      push(
+        offsetToLineCol(lineStarts, m.index).line,
+        "js-node-test-option-skip",
+        "node:test option skip/todo/only ({ skip: ... }) is forbidden",
+      );
+    }
+  }
+
   PLAYWRIGHT_TEST_SKIP_OPEN_RE.lastIndex = 0;
   for (const m of codeText.matchAll(PLAYWRIGHT_TEST_SKIP_OPEN_RE)) {
     const openParen = offsetToLineCol(lineStarts, m.index + m[0].length - 1);
@@ -769,25 +771,32 @@ export function scanPythonTestFile(relPath, content) {
   const findings = [];
   const rawLines = content.split(/\r?\n/);
   const codeLines = stripPythonCommentsAndTripleStrings(content);
-
-  for (let i = 0; i < rawLines.length; i += 1) {
-    const codeOnly = codeLines[i];
-    if (codeOnly.trim().length === 0) continue;
-
-    if (PY_SKIP_RE.test(codeOnly)) {
-      const line = rawLines[i];
-      const prevLine = i > 0 ? rawLines[i - 1] : "";
-      const hasSkipOk =
-        PY_SKIP_OK_COMMENT_RE.test(line) || PY_SKIP_OK_COMMENT_RE.test(prevLine);
-      if (!hasSkipOk) {
-        findings.push({
-          file: relPath,
-          line: i + 1,
-          rule: "python-test-skip",
-          message:
-            "Skipped Python test (pytest.skip / @pytest.mark.skip* / @unittest.skip*) requires '# skip-ok: <reason>'",
-        });
-      }
+  // Join backslash continuations without changing offsets (the backslash becomes a space).
+  const codeText = codeLines.map((l) => l.replace(/\\$/, " ")).join("\n");
+  const lineStarts = [];
+  let acc = 0;
+  for (const l of codeLines) {
+    lineStarts.push(acc);
+    acc += l.length + 1;
+  }
+  const seen = new Set();
+  PY_SKIP_RE.lastIndex = 0;
+  for (const m of codeText.matchAll(PY_SKIP_RE)) {
+    const start = offsetToLineCol(lineStarts, m.index).line;
+    const end = offsetToLineCol(lineStarts, m.index + m[0].length - 1).line;
+    if (seen.has(start)) continue;
+    seen.add(start);
+    // `# skip-ok:` on the line before the match, or on any line the match spans.
+    let hasSkipOk = start > 0 && PY_SKIP_OK_COMMENT_RE.test(rawLines[start - 1]);
+    for (let k = start; k <= end && !hasSkipOk; k += 1) hasSkipOk = PY_SKIP_OK_COMMENT_RE.test(rawLines[k]);
+    if (!hasSkipOk) {
+      findings.push({
+        file: relPath,
+        line: start + 1,
+        rule: "python-test-skip",
+        message:
+          "Skipped Python test (pytest.skip / @pytest.mark.skip* / @unittest.skip* / skipTest / SkipTest) requires '# skip-ok: <reason>'",
+      });
     }
   }
   return findings;

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Repo gates hardened (SLizard round 4)** — the gate scanners now read regex literals and `https://` URLs as code, detect binary files by content instead of extension, parse node:test skip options and multi-line Python skips, allow only read-only `git`/`gh` commands to feed a `|| true` pipe, and fail closed with an actionable message when git history or the base ref is unavailable (XB-002).
+
 ### Added
 - Forum, Docs, Support, and Notifications navigation pages (web)
 - Tier-aware home screen (Tier 4 and Tier 6 variants)
